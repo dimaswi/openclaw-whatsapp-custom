@@ -1,0 +1,77 @@
+{
+  "plugins": {
+    "load": {
+      "paths": ["d:/Openclaw"]
+    }
+  },
+  "channels": {
+    "whatsapp-guard": {
+      "enabled": true,
+      "authDir": "./data/wa-auth",
+      "stateFile": "./data/handover-state.json",
+      "ignoreGroups": false,
+      "ignoreStatus": true,
+      "allowFrom": [],
+      "blockFrom": [],
+      "group": {
+        "enabled": true,
+        "requireMention": true,
+        "replyOnQuoteBot": true,
+        "triggerOnMentionPhones": [],
+        "allowedGroups": [],
+        "blockedGroups": [],
+        "quoteReply": true
+      },
+      "chatStore": {
+        "enabled": true,
+        "sqlitePath": "./data/chats.sqlite",
+        "enableJsonlMirror": false,
+        "jsonlDir": "./data/chats"
+      },
+      "handover": {
+        "enabled": true,
+        "pauseDurationMinutes": 60,
+        "commandPrefix": "/bot",
+        "botMessageTtlMs": 120000,
+        "staffPhones": ["081234567890"],
+        "resumeOnCustomerMessage": true,
+        "minStaffSilenceMinutes": 10
+      },
+      "antiSpam": {
+        "debounceMs": 3500,
+        "minReplyDelayMs": 2000,
+        "maxReplyDelayMs": 6000,
+        "simulateTyping": true,
+        "markAsRead": true,
+        "minReadDelayMs": 800,
+        "maxReadDelayMs": 2000,
+        "maxInboundPerMinute": 10,
+        "floodMuteMinutes": 15,
+        "maxRepliesPerContactPerHour": 12,
+        "minIntervalPerContactMs": 5000,
+        "maxGlobalMessagesPerMinute": 18,
+        "maxGlobalMessagesPerHour": 200,
+        "duplicateWindowMs": 60000
+      },
+      "autoReply": {
+        "enabled": true,
+        "useOpenClawAgent": true,
+        "fallbackMessage": "Halo! Terima kasih sudah menghubungi kami. Pesan Anda sudah kami terima dan petugas kami akan segera membantu Anda.",
+        "rules": [
+          {
+            "id": "greeting",
+            "pattern": "^(halo|hai|hi|hello|assalamualaikum|permisi)\\b",
+            "matchType": "regex",
+            "reply": "Halo {{name}}! Selamat datang. Ada yang bisa kami bantu?"
+          },
+          {
+            "id": "jadwal",
+            "pattern": "jadwal|dokter|praktek|daftar",
+            "matchType": "regex",
+            "reply": "Untuk info jadwal & pendaftaran pasien, silakan sebutkan nama dokter atau poli yang dituju agar kami bantu."
+          }
+        ]
+      }
+    }
+  }
+}

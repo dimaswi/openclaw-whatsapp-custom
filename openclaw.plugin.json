@@ -1,0 +1,110 @@
+{
+  "id": "whatsapp-guard",
+  "name": "WhatsApp Guard (Auto-Reply + Group Handler + Handover + Chat Store + Anti-Spam)",
+  "version": "1.1.0",
+  "description": "Channel WhatsApp OpenClaw berbasis Baileys dengan auto-reply, handler grup berbasis @tag, handover petugas otomatis, penyimpanan riwayat chat SQLite/JSONL, dan proteksi anti-ban.",
+  "channels": {
+    "whatsapp-guard": {
+      "id": "whatsapp-guard",
+      "label": "WhatsApp Guard",
+      "blurb": "WhatsApp Web (Baileys) dengan group @tag, human handover, chat history SQLite, dan anti-ban"
+    }
+  },
+  "channelConfigs": {
+    "whatsapp-guard": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "authDir": { "type": "string", "default": "./data/wa-auth" },
+        "stateFile": { "type": "string", "default": "./data/handover-state.json" },
+        "ignoreGroups": { "type": "boolean", "default": false },
+        "ignoreStatus": { "type": "boolean", "default": true },
+        "allowFrom": { "type": "array", "items": { "type": "string" }, "default": [] },
+        "blockFrom": { "type": "array", "items": { "type": "string" }, "default": [] },
+        "group": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "requireMention": { "type": "boolean", "default": true },
+            "replyOnQuoteBot": { "type": "boolean", "default": true },
+            "triggerOnMentionPhones": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "allowedGroups": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "blockedGroups": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "quoteReply": { "type": "boolean", "default": true }
+          }
+        },
+        "chatStore": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "sqlitePath": { "type": "string", "default": "./data/chats.sqlite" },
+            "enableJsonlMirror": { "type": "boolean", "default": false },
+            "jsonlDir": { "type": "string", "default": "./data/chats" }
+          }
+        },
+        "handover": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "pauseDurationMinutes": { "type": "number", "default": 60 },
+            "commandPrefix": { "type": "string", "default": "/bot" },
+            "botMessageTtlMs": { "type": "number", "default": 120000 },
+            "staffPhones": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "resumeOnCustomerMessage": { "type": "boolean", "default": true },
+            "minStaffSilenceMinutes": { "type": "number", "default": 10 }
+          }
+        },
+        "antiSpam": {
+          "type": "object",
+          "properties": {
+            "debounceMs": { "type": "number", "default": 3500 },
+            "minReplyDelayMs": { "type": "number", "default": 2000 },
+            "maxReplyDelayMs": { "type": "number", "default": 6000 },
+            "simulateTyping": { "type": "boolean", "default": true },
+            "markAsRead": { "type": "boolean", "default": true },
+            "minReadDelayMs": { "type": "number", "default": 800 },
+            "maxReadDelayMs": { "type": "number", "default": 2000 },
+            "maxInboundPerMinute": { "type": "number", "default": 10 },
+            "floodMuteMinutes": { "type": "number", "default": 15 },
+            "maxRepliesPerContactPerHour": { "type": "number", "default": 12 },
+            "minIntervalPerContactMs": { "type": "number", "default": 5000 },
+            "maxGlobalMessagesPerMinute": { "type": "number", "default": 18 },
+            "maxGlobalMessagesPerHour": { "type": "number", "default": 200 },
+            "duplicateWindowMs": { "type": "number", "default": 60000 }
+          }
+        },
+        "autoReply": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "useOpenClawAgent": { "type": "boolean", "default": true },
+            "fallbackMessage": {
+              "type": "string",
+              "default": "Halo! Pesan Anda sudah kami terima. Tim kami akan segera membantu Anda."
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "pattern": { "type": "string" },
+                  "matchType": { "type": "string", "enum": ["contains", "exact", "regex"] },
+                  "reply": { "type": "string" }
+                },
+                "required": ["pattern", "reply"]
+              },
+              "default": []
+            }
+          }
+        }
+      }
+    }
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "defaultAccount": { "type": "string", "default": "default" }
+    }
+  }
+}

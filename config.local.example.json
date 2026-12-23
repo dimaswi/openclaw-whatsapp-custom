@@ -1,0 +1,32 @@
+{
+  "allowSelfChat": false,
+  "openclawGateway": {
+    "enabled": true,
+    "url": "http://IP_VPS_KAMU:18789",
+    "token": "ISI_GATEWAY_TOKEN_OPENCLAW_VPS",
+    "agentId": "main",
+    "model": "openclaw",
+    "systemPrompt": "Kamu adalah asisten CS yang ramah dan singkat. Jawab pertanyaan pasien dalam Bahasa Indonesia yang sopan.",
+    "historyMessages": 10,
+    "timeoutMs": 30000
+  },
+  "group": {
+    "enabled": true,
+    "requireMention": true,
+    "replyOnQuoteBot": true,
+    "quoteReply": true
+  },
+  "handover": {
+    "enabled": true,
+    "pauseDurationMinutes": 60,
+    "staffPhones": ["081234567890"],
+    "resumeOnCustomerMessage": true,
+    "minStaffSilenceMinutes": 10
+  },
+  "autoReply": {
+    "enabled": true,
+    "useOpenClawAgent": true,
+    "preferAgentOverRules": true,
+    "fallbackMessage": "Halo! Pesan Anda sudah kami terima, petugas kami akan segera membantu Anda."
+  }
+}
