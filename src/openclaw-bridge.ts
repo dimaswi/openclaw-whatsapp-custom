@@ -1,9 +1,11 @@
 import type { ChatStore } from "./chat-store.js";
 import { normalizePhone } from "./config.js";
 import type {
+  GeneratedReply,
   InboundMessageContext,
   OpenClawGatewayConfig,
   OpenClawLogger,
+  TokenUsage,
 } from "./types.js";
 
 interface ChatCompletionMessage {
@@ -17,6 +19,11 @@ interface ChatCompletionResponse {
       content?: string | null;
     };
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
   error?: {
     message?: string;
   };
@@ -52,7 +59,9 @@ export class OpenClawGatewayBridge {
     );
   }
 
-  async generateReply(ctx: InboundMessageContext): Promise<string | null> {
+  async generateReplyDetailed(
+    ctx: InboundMessageContext,
+  ): Promise<GeneratedReply | null> {
     if (!this.config.enabled) return null;
 
     const baseUrl = this.config.url.replace(/\/+$/, "");
@@ -100,9 +109,26 @@ export class OpenClawGatewayBridge {
       const data = (await response.json()) as ChatCompletionResponse;
       const reply = data.choices?.[0]?.message?.content?.trim();
       if (!reply) {
+        this.logger?.warn("OpenClaw Gateway mengembalikan respons kosong", {
+          endpoint,
+          hasChoices: Boolean(data.choices?.length),
+        });
         return null;
       }
-      return reply;
+
+      let usage: TokenUsage | undefined;
+      if (data.usage && typeof data.usage === "object") {
+        const promptTokens = Number(data.usage.prompt_tokens ?? 0) || 0;
+        const completionTokens = Number(data.usage.completion_tokens ?? 0) || 0;
+        const totalTokens =
+          Number(data.usage.total_tokens ?? promptTokens + completionTokens) ||
+          promptTokens + completionTokens;
+        if (totalTokens > 0 || promptTokens > 0 || completionTokens > 0) {
+          usage = { promptTokens, completionTokens, totalTokens };
+        }
+      }
+
+      return { text: reply, usage, source: "agent" };
     } catch (err) {
       this.logger?.error("Gagal menghubungi OpenClaw Gateway di VPS", {
         endpoint,
@@ -112,6 +138,11 @@ export class OpenClawGatewayBridge {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async generateReply(ctx: InboundMessageContext): Promise<string | null> {
+    const res = await this.generateReplyDetailed(ctx);
+    return res ? res.text : null;
   }
 
   private buildMessages(ctx: InboundMessageContext): ChatCompletionMessage[] {

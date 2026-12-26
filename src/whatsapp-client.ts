@@ -20,10 +20,12 @@ import { OpenClawGatewayBridge } from "./openclaw-bridge.js";
 import type {
   ActivityLogEntry,
   ConnectionState,
+  GeneratedReply,
   GroupConfig,
   InboundMessageContext,
   OpenClawLogger,
   ReplyGenerator,
+  TokenUsage,
   WhatsAppGuardAccountConfig,
 } from "./types.js";
 
@@ -301,7 +303,7 @@ export class WhatsAppGuardClient {
         blockFrom: this.config.blockFrom,
         allowFrom: this.config.allowFrom,
       });
-      dispatcher = (ctx) => bridge.generateReply(ctx);
+      dispatcher = (ctx) => bridge.generateReplyDetailed(ctx);
       this.logger.info(
         `OpenClaw Gateway Bridge aktif -> ${this.config.openclawGateway.url} (agent=${this.config.openclawGateway.agentId})`,
       );
@@ -534,6 +536,7 @@ export class WhatsAppGuardClient {
     options?: {
       bypassHandoverCheck?: boolean;
       quotedMessage?: WAMessage;
+      tokenUsage?: TokenUsage;
     },
   ): Promise<{ ok: boolean; messageId?: string; skippedReason?: string }> {
     const jid = toWhatsAppJid(target);
@@ -607,7 +610,7 @@ export class WhatsAppGuardClient {
           sentMessageId = result?.key?.id ?? undefined;
           this.handover.registerBotMessage(sentMessageId);
 
-          // Persist bot reply into ChatStore
+          // Persist bot reply into ChatStore (including AI token usage if present)
           this.chatStore.saveMessage({
             accountId: this.accountId,
             chatJid: jid,
@@ -618,6 +621,9 @@ export class WhatsAppGuardClient {
             direction: "outbound_bot",
             messageId: sentMessageId,
             text: trimmed,
+            promptTokens: options?.tokenUsage?.promptTokens,
+            completionTokens: options?.tokenUsage?.completionTokens,
+            totalTokens: options?.tokenUsage?.totalTokens,
             createdAt: Date.now(),
           });
         } finally {
@@ -1063,25 +1069,33 @@ export class WhatsAppGuardClient {
           }
 
           this.activeGenerations += 1;
-          let reply: string | null = null;
+          let reply: GeneratedReply | null = null;
           try {
-            reply = await this.autoReply.generateReply(ctx);
+            reply = await this.autoReply.generateReplyDetailed(ctx);
           } finally {
             this.activeGenerations = Math.max(0, this.activeGenerations - 1);
           }
-          if (!reply) return;
+          if (!reply) {
+            this.logger.info(
+              `Tidak ada balasan untuk ${jid} (autoReply.enabled=${this.config.autoReply.enabled}, AI & fallback kosong).`,
+            );
+            return;
+          }
 
           const quotedMessage =
             isGroup && this.config.group.quoteReply
               ? this.lastInboundMessage.get(jid)
               : undefined;
 
-          const sendResult = await this.sendGuardedText(jid, reply, {
+          const sendResult = await this.sendGuardedText(jid, reply.text, {
             quotedMessage,
+            tokenUsage: reply.usage,
           });
           if (sendResult.ok) {
             this.logger.info(`Auto-reply terkirim ke ${jid}`, {
               messageId: sendResult.messageId,
+              source: reply.source,
+              tokens: reply.usage?.totalTokens,
             });
           } else {
             this.logger.info(`Auto-reply dibatalkan untuk ${jid}`, {

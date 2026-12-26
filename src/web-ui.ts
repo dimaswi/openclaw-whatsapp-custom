@@ -471,6 +471,16 @@ export function renderDashboardHtml(options: {
       margin-bottom: 2px;
       display: flex;
       gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .msg-tok {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 0 5px;
+      border-radius: 3px;
+      background: rgba(14, 111, 86, 0.12);
+      color: var(--wa);
     }
 
     .composer {
@@ -1365,14 +1375,15 @@ export function renderDashboardHtml(options: {
                 <tr>
                   <th class="num" style="width:68px">id</th>
                   <th style="width:142px">created_at</th>
-                  <th style="width:205px">chat_jid</th>
+                  <th style="width:195px">chat_jid</th>
                   <th style="width:136px">direction</th>
-                  <th style="width:140px">sender</th>
+                  <th style="width:130px">sender</th>
+                  <th class="num" style="width:86px">tokens</th>
                   <th>text (klik baris untuk detail)</th>
                 </tr>
               </thead>
               <tbody id="dbTableBody" onclick="handleDbRowClick(event)">
-                <tr><td colspan="6" class="muted">Memuat tabel chat_messages...</td></tr>
+                <tr><td colspan="7" class="muted">Memuat tabel chat_messages...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1699,6 +1710,10 @@ export function renderDashboardHtml(options: {
       return new Date(ms).toLocaleString('id-ID', {
         day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
       });
+    }
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString('id-ID');
     }
 
     function fmtBytes(b) {
@@ -2164,12 +2179,13 @@ export function renderDashboardHtml(options: {
         const phone = c.contactPhone || c.chatJid.split('@')[0];
         const title = c.contactName || fmtPhone(phone) || phone;
         const prefix = c.lastDirection === 'outbound_bot' ? 'Bot: ' : c.lastDirection === 'outbound_staff' ? 'Petugas: ' : '';
+        const tokPart = c.totalTokens > 0 ? (' · ' + fmtNum(c.totalTokens) + ' tok') : '';
         return '<div class="thread-row ' + (c.chatJid === activeChatJid ? 'active' : '') + '" onclick="openChat(\\'' + escHtml(c.chatJid) + '\\')">' +
           '<div class="thread-top">' +
             '<span class="thread-name">' + escHtml(title) + '</span>' +
             '<span class="thread-time">' + escHtml(fmtTime(c.lastMessageAt)) + '</span>' +
           '</div>' +
-          '<div class="thread-phone">' + escHtml(fmtPhone(phone)) + (c.chatType === 'group' ? ' · Grup' : '') + ' · ' + c.messageCount + ' pesan</div>' +
+          '<div class="thread-phone">' + escHtml(fmtPhone(phone)) + (c.chatType === 'group' ? ' · Grup' : '') + ' · ' + c.messageCount + ' pesan' + tokPart + '</div>' +
           '<div class="thread-preview">' + escHtml(prefix + c.lastMessageText) + '</div>' +
         '</div>';
       }).join('');
@@ -2193,8 +2209,10 @@ export function renderDashboardHtml(options: {
       const wasNearBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60;
       try {
         const res = await apiFetch('/api/db/messages?chatJid=' + encodeURIComponent(jid) + '&limit=200');
-        document.getElementById('activeChatSub').textContent = jid + ' · ' + res.total + ' pesan';
         const msgs = (res.messages || []).slice().reverse();
+        const chatTokSum = chatInfo?.totalTokens || msgs.reduce((acc, m) => acc + (m.totalTokens || 0), 0);
+        document.getElementById('activeChatSub').textContent =
+          jid + ' · ' + res.total + ' pesan' + (chatTokSum > 0 ? ' · ' + fmtNum(chatTokSum) + ' token' : '');
         const msgKey = jid + ':' + res.total + ':' + (msgs.length ? msgs[msgs.length - 1].id : 0);
         if (silent && msgKey === activeChatLastMsgKey) return;
         activeChatLastMsgKey = msgKey;
@@ -2202,12 +2220,15 @@ export function renderDashboardHtml(options: {
           pane.innerHTML = '<div class="muted" style="margin:auto">Tidak ada pesan.</div>';
           return;
         }
-        pane.innerHTML = msgs.map(m =>
-          '<div class="msg ' + escHtml(m.direction) + '">' +
-            '<div class="msg-meta"><span>' + escHtml(m.senderName || m.senderPhone || 'Pasien') + '</span><span>&middot;</span><span>' + escHtml(fmtTime(m.createdAt)) + '</span></div>' +
+        pane.innerHTML = msgs.map(m => {
+          const tokBadge = m.totalTokens > 0
+            ? '<span class="msg-tok" title="Prompt: ' + fmtNum(m.promptTokens) + ' | Completion: ' + fmtNum(m.completionTokens) + '">' + fmtNum(m.totalTokens) + ' tok (' + fmtNum(m.promptTokens) + '↑ ' + fmtNum(m.completionTokens) + '↓)</span>'
+            : '';
+          return '<div class="msg ' + escHtml(m.direction) + '">' +
+            '<div class="msg-meta"><span>' + escHtml(m.senderName || m.senderPhone || 'Pasien') + '</span><span>&middot;</span><span>' + escHtml(fmtTime(m.createdAt)) + '</span>' + tokBadge + '</div>' +
             '<div>' + escHtml(m.text) + '</div>' +
-          '</div>'
-        ).join('');
+          '</div>';
+        }).join('');
         if (switched || wasNearBottom) {
           pane.scrollTop = pane.scrollHeight;
         }
@@ -2242,7 +2263,8 @@ export function renderDashboardHtml(options: {
         document.getElementById('dbPath').textContent = s.sqlitePath + ' (' + fmtBytes(s.fileSizeBytes) + ')';
         document.getElementById('dbSummary').textContent =
           s.totalMessages + ' rows | inbound ' + s.byDirection.inbound +
-          ' · bot ' + s.byDirection.outbound_bot + ' · staff ' + s.byDirection.outbound_staff;
+          ' · bot ' + s.byDirection.outbound_bot + ' · staff ' + s.byDirection.outbound_staff +
+          (s.totalTokens > 0 ? ' | ' + fmtNum(s.totalTokens) + ' tokens' : '');
       } catch (e) { console.error(e); }
     }
 
@@ -2262,7 +2284,7 @@ export function renderDashboardHtml(options: {
 
       document.getElementById('dbTableHead').innerHTML = isLogs
         ? '<tr><th class="num" style="width:68px">id</th><th style="width:142px">created_at</th><th style="width:96px">level</th><th>message (klik baris untuk detail)</th><th style="width:260px">meta</th></tr>'
-        : '<tr><th class="num" style="width:68px">id</th><th style="width:142px">created_at</th><th style="width:205px">chat_jid</th><th style="width:136px">direction</th><th style="width:140px">sender</th><th>text (klik baris untuk detail)</th></tr>';
+        : '<tr><th class="num" style="width:68px">id</th><th style="width:142px">created_at</th><th style="width:195px">chat_jid</th><th style="width:136px">direction</th><th style="width:130px">sender</th><th class="num" style="width:86px">tokens</th><th>text (klik baris untuk detail)</th></tr>';
 
       loadDbPage('reset');
     }
@@ -2371,17 +2393,20 @@ export function renderDashboardHtml(options: {
 
         const tbody = document.getElementById('dbTableBody');
         if (!dbRowsCache.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="muted">Tidak ada baris yang cocok.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="muted">Tidak ada baris yang cocok.</td></tr>';
         } else {
           tbody.innerHTML = dbRowsCache.map((m, idx) => {
             const sender = (m.senderName || m.senderPhone || '').trim();
             const isSel = selectedRow && selectedRow.id === m.id;
+            const tokCell = m.totalTokens > 0 ? escHtml(fmtNum(m.totalTokens)) : '<span class="cell-empty">&mdash;</span>';
+            const tokTitle = m.totalTokens > 0 ? ('Prompt: ' + fmtNum(m.promptTokens) + ' | Completion: ' + fmtNum(m.completionTokens)) : '';
             return '<tr data-idx="' + idx + '"' + (isSel ? ' class="selected"' : '') + '>' +
               '<td class="mono num">' + m.id + '</td>' +
               '<td class="mono">' + escHtml(fmtTime(m.createdAt)) + '</td>' +
               '<td class="mono" title="' + escHtml(m.chatJid) + '">' + escHtml(m.chatJid) + '</td>' +
               '<td><span class="dir-pill dir-' + escHtml(m.direction) + '">' + escHtml(m.direction) + '</span></td>' +
               '<td title="' + escHtml(sender) + '">' + (sender ? escHtml(sender) : '<span class="cell-empty">&mdash;</span>') + '</td>' +
+              '<td class="mono num" title="' + escHtml(tokTitle) + '">' + tokCell + '</td>' +
               '<td title="' + escHtml(m.text) + '">' + escHtml(m.text) + '</td>' +
               '</tr>';
           }).join('');
@@ -2423,12 +2448,16 @@ export function renderDashboardHtml(options: {
         return;
       }
 
+      const tokLine = row.totalTokens > 0
+        ? '<span class="k">Tokens</span><span class="mono">' + escHtml(fmtNum(row.totalTokens)) + ' (' + escHtml(fmtNum(row.promptTokens)) + ' in / ' + escHtml(fmtNum(row.completionTokens)) + ' out)</span>'
+        : '';
       document.getElementById('rowInspectorTitle').textContent = 'Row #' + row.id + ' · ' + row.direction;
       document.getElementById('rowInspectorMeta').innerHTML =
         '<span class="k">Waktu</span><span class="mono">' + escHtml(new Date(row.createdAt).toLocaleString('id-ID')) + '</span>' +
         '<span class="k">Chat JID</span><span class="mono" style="word-break:break-all">' + escHtml(row.chatJid) + '</span>' +
         '<span class="k">Tipe</span><span>' + escHtml(row.chatType) + '</span>' +
         '<span class="k">Pengirim</span><span>' + escHtml(row.senderName || '—') + ' <span class="mono muted">(' + escHtml(row.senderPhone || '-') + ')</span></span>' +
+        tokLine +
         '<span class="k">Msg ID</span><span class="mono" style="word-break:break-all">' + escHtml(row.messageId || '—') + '</span>';
       document.getElementById('rowInspectorText').textContent = row.text || '';
       document.getElementById('rowInspector').classList.add('open');

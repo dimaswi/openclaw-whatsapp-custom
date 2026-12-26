@@ -202,6 +202,18 @@ export interface PausedChatEntry {
 
 export type ChatDirection = "inbound" | "outbound_bot" | "outbound_staff";
 
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface GeneratedReply {
+  text: string;
+  usage?: TokenUsage;
+  source?: "agent" | "rule" | "fallback";
+}
+
 export interface ChatMessageRecord {
   id?: number;
   accountId: string;
@@ -217,6 +229,10 @@ export interface ChatMessageRecord {
   isHandoverTrigger?: boolean;
   /** True jika pesan lolos verifikasi & boleh masuk ke konteks AI agent */
   agentEligible?: boolean;
+  /** Pemakaian token AI (khusus balasan outbound_bot dari OpenClaw Agent) */
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
   createdAt: number;
 }
 
@@ -252,7 +268,7 @@ export interface InboundMessageContext {
 
 export type ReplyGenerator = (
   ctx: InboundMessageContext,
-) => Promise<string | null | undefined>;
+) => Promise<string | GeneratedReply | null | undefined>;
 
 /**
  * Minimal structural typing for OpenClaw Plugin API so this plugin compiles

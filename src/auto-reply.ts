@@ -1,9 +1,27 @@
 import type {
   AutoReplyConfig,
   AutoReplyRule,
+  GeneratedReply,
   InboundMessageContext,
   ReplyGenerator,
 } from "./types.js";
+
+function normalizeAgentOutput(
+  raw: string | GeneratedReply | null | undefined,
+): GeneratedReply | null {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? { text: trimmed, source: "agent" } : null;
+  }
+  const trimmed = (raw.text ?? "").trim();
+  if (!trimmed) return null;
+  return {
+    text: trimmed,
+    usage: raw.usage,
+    source: raw.source ?? "agent",
+  };
+}
 
 export class AutoReplyEngine {
   private readonly config: AutoReplyConfig;
@@ -14,7 +32,9 @@ export class AutoReplyEngine {
     this.openClawDispatcher = openClawDispatcher;
   }
 
-  async generateReply(ctx: InboundMessageContext): Promise<string | null> {
+  async generateReplyDetailed(
+    ctx: InboundMessageContext,
+  ): Promise<GeneratedReply | null> {
     if (!this.config.enabled) {
       return null;
     }
@@ -25,33 +45,48 @@ export class AutoReplyEngine {
 
     // If AI agent is preferred over static rules, call OpenClaw AI first
     if (canUseAgent && this.config.preferAgentOverRules) {
-      const agentReply = await this.openClawDispatcher!(ctx);
-      if (agentReply && agentReply.trim().length > 0) {
-        return agentReply.trim();
+      const agentReply = normalizeAgentOutput(
+        await this.openClawDispatcher!(ctx),
+      );
+      if (agentReply) {
+        return agentReply;
       }
     }
 
     // Check explicit keyword/regex rules
     for (const rule of this.config.rules) {
       if (this.matchesRule(ctx.text, rule)) {
-        return this.renderTemplate(rule.reply, ctx);
+        return {
+          text: this.renderTemplate(rule.reply, ctx),
+          source: "rule",
+        };
       }
     }
 
     // If rules ran first and none matched, delegate to OpenClaw Agent
     if (canUseAgent && !this.config.preferAgentOverRules) {
-      const agentReply = await this.openClawDispatcher!(ctx);
-      if (agentReply && agentReply.trim().length > 0) {
-        return agentReply.trim();
+      const agentReply = normalizeAgentOutput(
+        await this.openClawDispatcher!(ctx),
+      );
+      if (agentReply) {
+        return agentReply;
       }
     }
 
     // Fallback auto-reply message if configured
     if (this.config.fallbackMessage && this.config.fallbackMessage.trim()) {
-      return this.renderTemplate(this.config.fallbackMessage, ctx);
+      return {
+        text: this.renderTemplate(this.config.fallbackMessage, ctx),
+        source: "fallback",
+      };
     }
 
     return null;
+  }
+
+  async generateReply(ctx: InboundMessageContext): Promise<string | null> {
+    const res = await this.generateReplyDetailed(ctx);
+    return res ? res.text : null;
   }
 
   private matchesRule(text: string, rule: AutoReplyRule): boolean {

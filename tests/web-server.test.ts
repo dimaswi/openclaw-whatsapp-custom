@@ -68,6 +68,9 @@ describe("WebDashboardServer", () => {
       direction: "outbound_bot",
       messageId: "msg-2",
       text: "Halo Budi! Dokter praktek pukul 09.00-15.00 WIB.",
+      promptTokens: 1200,
+      completionTokens: 45,
+      totalTokens: 1245,
       createdAt: Date.now() - 5_000,
     });
 
@@ -172,10 +175,11 @@ describe("WebDashboardServer", () => {
       headers: authHeaders,
     });
     const chatsData = (await chatsRes.json()) as {
-      chats: Array<{ chatJid: string; messageCount: number }>;
+      chats: Array<{ chatJid: string; messageCount: number; totalTokens: number }>;
     };
     assert.equal(chatsData.chats.length, 1);
     assert.equal(chatsData.chats[0]?.messageCount, 2);
+    assert.equal(chatsData.chats[0]?.totalTokens, 1245);
 
     const msgsRes = await fetch(
       `${baseUrl}/api/db/messages?search=dokter&direction=inbound`,

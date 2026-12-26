@@ -14,6 +14,7 @@ export interface ChatSummary {
   contactName: string;
   contactPhone: string;
   messageCount: number;
+  totalTokens: number;
   lastMessageAt: number;
   lastMessageText: string;
   lastSenderName: string;
@@ -28,6 +29,7 @@ export interface ChatStoreStats {
   totalChats: number;
   dmChats: number;
   groupChats: number;
+  totalTokens: number;
   byDirection: {
     inbound: number;
     outbound_bot: number;
@@ -50,6 +52,9 @@ interface RawMessageRow {
   mentioned_jids: string | null;
   is_handover_trigger: number;
   agent_eligible: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
   created_at: number;
 }
 
@@ -114,6 +119,9 @@ export class ChatStore {
         mentioned_jids TEXT,
         is_handover_trigger INTEGER NOT NULL DEFAULT 0,
         agent_eligible INTEGER NOT NULL DEFAULT 1,
+        prompt_tokens INTEGER,
+        completion_tokens INTEGER,
+        total_tokens INTEGER,
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_chat_messages_account_jid_id
@@ -142,14 +150,26 @@ export class ChatStore {
         ON activity_logs (account_id, level, id DESC);
     `);
 
-    // Migrate pre-existing SQLite databases that lack `agent_eligible`
+    // Migrate pre-existing SQLite databases that lack newer columns
     const cols = this.db
       .prepare("PRAGMA table_info(chat_messages)")
       .all() as Array<{ name: string }>;
-    if (!cols.some((c) => c.name === "agent_eligible")) {
+    const colNames = new Set(cols.map((c) => c.name));
+    if (!colNames.has("agent_eligible")) {
       this.db.exec(
         "ALTER TABLE chat_messages ADD COLUMN agent_eligible INTEGER NOT NULL DEFAULT 1",
       );
+    }
+    if (!colNames.has("prompt_tokens")) {
+      this.db.exec("ALTER TABLE chat_messages ADD COLUMN prompt_tokens INTEGER");
+    }
+    if (!colNames.has("completion_tokens")) {
+      this.db.exec(
+        "ALTER TABLE chat_messages ADD COLUMN completion_tokens INTEGER",
+      );
+    }
+    if (!colNames.has("total_tokens")) {
+      this.db.exec("ALTER TABLE chat_messages ADD COLUMN total_tokens INTEGER");
     }
 
     if (this.config.enableJsonlMirror) {
@@ -182,8 +202,11 @@ export class ChatStore {
         mentioned_jids,
         is_handover_trigger,
         agent_eligible,
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
         created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -199,6 +222,9 @@ export class ChatStore {
       record.mentionedJids ? JSON.stringify(record.mentionedJids) : null,
       record.isHandoverTrigger ? 1 : 0,
       agentEligible,
+      typeof record.promptTokens === "number" ? record.promptTokens : null,
+      typeof record.completionTokens === "number" ? record.completionTokens : null,
+      typeof record.totalTokens === "number" ? record.totalTokens : null,
       record.createdAt,
     );
 
@@ -433,6 +459,9 @@ export class ChatStore {
         : undefined,
       isHandoverTrigger: row.is_handover_trigger === 1,
       agentEligible: row.agent_eligible !== 0,
+      promptTokens: row.prompt_tokens ?? undefined,
+      completionTokens: row.completion_tokens ?? undefined,
+      totalTokens: row.total_tokens ?? undefined,
       createdAt: row.created_at,
     };
   }
@@ -575,6 +604,7 @@ export class ChatStore {
         m.chat_jid,
         m.chat_type,
         stats.message_count,
+        stats.total_tokens,
         m.created_at AS last_message_at,
         m.text AS last_message_text,
         m.sender_name AS last_sender_name,
@@ -606,7 +636,7 @@ export class ChatStore {
           ''
         ) AS contact_phone
       FROM (
-        SELECT account_id, chat_jid, MAX(id) AS max_id, COUNT(*) AS message_count
+        SELECT account_id, chat_jid, MAX(id) AS max_id, COUNT(*) AS message_count, COALESCE(SUM(total_tokens), 0) AS total_tokens
         FROM chat_messages
         ${accountClause}
         GROUP BY account_id, chat_jid
@@ -620,6 +650,7 @@ export class ChatStore {
       chat_jid: string;
       chat_type: "dm" | "group";
       message_count: number;
+      total_tokens: number;
       last_message_at: number;
       last_message_text: string;
       last_sender_name: string;
@@ -634,6 +665,7 @@ export class ChatStore {
       contactName: r.contact_name,
       contactPhone: r.contact_phone || r.chat_jid.split("@")[0] || "",
       messageCount: r.message_count,
+      totalTokens: Number(r.total_tokens ?? 0),
       lastMessageAt: r.last_message_at,
       lastMessageText: r.last_message_text,
       lastSenderName: r.last_sender_name,
@@ -653,6 +685,9 @@ export class ChatStore {
       "senderName",
       "text",
       "isHandoverTrigger",
+      "promptTokens",
+      "completionTokens",
+      "totalTokens",
     ].join(",");
 
     const lines = records.map((r) =>
@@ -666,6 +701,9 @@ export class ChatStore {
         r.senderName,
         r.text,
         r.isHandoverTrigger ? "true" : "false",
+        r.promptTokens ?? "",
+        r.completionTokens ?? "",
+        r.totalTokens ?? "",
       ]
         .map(csvEscape)
         .join(","),
@@ -694,6 +732,7 @@ export class ChatStore {
       totalChats: 0,
       dmChats: 0,
       groupChats: 0,
+      totalTokens: 0,
       byDirection: {
         inbound: 0,
         outbound_bot: 0,
@@ -722,9 +761,12 @@ export class ChatStore {
     }
 
     const totalRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM chat_messages ${whereClause}`)
-      .get(...whereParams) as { cnt?: number } | undefined;
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(total_tokens), 0) AS tok FROM chat_messages ${whereClause}`,
+      )
+      .get(...whereParams) as { cnt?: number; tok?: number } | undefined;
     const totalMessages = Number(totalRow?.cnt ?? 0);
+    const totalTokens = Number(totalRow?.tok ?? 0);
 
     const chatRows = this.db
       .prepare(
@@ -777,6 +819,7 @@ export class ChatStore {
       totalChats: dmChats + groupChats,
       dmChats,
       groupChats,
+      totalTokens,
       byDirection,
       tables,
     };
