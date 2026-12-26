@@ -1,4 +1,5 @@
 import type { ChatStore } from "./chat-store.js";
+import { normalizePhone } from "./config.js";
 import type {
   InboundMessageContext,
   OpenClawGatewayConfig,
@@ -26,6 +27,8 @@ export class OpenClawGatewayBridge {
   private readonly chatStore?: ChatStore;
   private readonly logger?: OpenClawLogger;
   private readonly fetchFn: typeof fetch;
+  private readonly blockedPhones: Set<string>;
+  private readonly allowedPhones: Set<string>;
 
   constructor(
     config: OpenClawGatewayConfig,
@@ -33,12 +36,20 @@ export class OpenClawGatewayBridge {
       chatStore?: ChatStore;
       logger?: OpenClawLogger;
       fetchFn?: typeof fetch;
+      blockFrom?: string[];
+      allowFrom?: string[];
     },
   ) {
     this.config = config;
     this.chatStore = options?.chatStore;
     this.logger = options?.logger;
     this.fetchFn = options?.fetchFn ?? globalThis.fetch;
+    this.blockedPhones = new Set(
+      (options?.blockFrom ?? []).map((p) => normalizePhone(p)).filter(Boolean),
+    );
+    this.allowedPhones = new Set(
+      (options?.allowFrom ?? []).map((p) => normalizePhone(p)).filter(Boolean),
+    );
   }
 
   async generateReply(ctx: InboundMessageContext): Promise<string | null> {
@@ -113,11 +124,13 @@ export class OpenClawGatewayBridge {
       });
     }
 
-    // Load recent conversation history from SQLite ChatStore (oldest -> newest)
+    // Load recent eligible, account-scoped conversation history from SQLite ChatStore (oldest -> newest)
     if (this.chatStore && this.config.historyMessages > 0) {
       const recent = this.chatStore
         .getHistory({
+          accountId: ctx.accountId,
           chatJid: ctx.jid,
+          agentEligibleOnly: true,
           limit: this.config.historyMessages + 2,
         })
         .reverse();
@@ -128,10 +141,29 @@ export class OpenClawGatewayBridge {
           continue;
         }
         if (rec.direction === "inbound") {
+          // Revalidate stored inbound sender against current blocklist/allowlist
+          const normSender = normalizePhone(rec.senderPhone || rec.senderJid);
+          if (this.blockedPhones.has(normSender)) {
+            continue;
+          }
+          if (
+            !ctx.isGroup &&
+            this.allowedPhones.size > 0 &&
+            !this.allowedPhones.has(normSender)
+          ) {
+            continue;
+          }
           const prefix = rec.senderName ? `${rec.senderName}: ` : "";
           messages.push({ role: "user", content: `${prefix}${rec.text}` });
-        } else {
+        } else if (rec.direction === "outbound_bot") {
           messages.push({ role: "assistant", content: rec.text });
+        } else if (rec.direction === "outbound_staff") {
+          // Keep trustworthy sender attribution: never impersonate human staff as assistant
+          const staffLabel = rec.senderName || "Petugas";
+          messages.push({
+            role: "user",
+            content: `[Catatan balasan petugas ${staffLabel}]: ${rec.text}`,
+          });
         }
       }
     }

@@ -22,6 +22,9 @@ export {
 } from "./config.js";
 export { HandoverManager } from "./handover.js";
 export { OpenClawGatewayBridge } from "./openclaw-bridge.js";
+export { WebAuthManager } from "./web-auth.js";
+export { WebDashboardServer } from "./web-server.js";
+export { renderDashboardHtml } from "./web-ui.js";
 export {
   WhatsAppGuardClient,
   extractMessageContextInfo,
@@ -136,6 +139,7 @@ export default function register(api: OpenClawPluginApi): void {
         ? toWhatsAppJid(String(params.chatJid))
         : undefined;
       const messages = client.chatStore.getHistory({
+        accountId: client.accountId,
         chatJid,
         senderPhone: params?.senderPhone
           ? String(params.senderPhone)
@@ -161,7 +165,7 @@ export default function register(api: OpenClawPluginApi): void {
     }
 
     const limit = typeof params?.limit === "number" ? params.limit : 50;
-    const chats = client.chatStore.listChats(limit);
+    const chats = client.chatStore.listChats(limit, client.accountId);
     return { ok: true, count: chats.length, chats };
   });
 
@@ -177,6 +181,7 @@ export default function register(api: OpenClawPluginApi): void {
 
       const format = String(params?.format ?? "json").toLowerCase();
       const filter = {
+        accountId: client.accountId,
         chatJid: params?.chatJid
           ? toWhatsAppJid(String(params.chatJid))
           : undefined,

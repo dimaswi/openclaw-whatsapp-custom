@@ -57,6 +57,21 @@ export interface ChatStoreConfig {
   jsonlDir: string;
 }
 
+export interface WebUiConfig {
+  /** Aktifkan dashboard web (konfigurasi, scan QR, monitoring, dan viewer SQLite) */
+  enabled: boolean;
+  /** Host bind HTTP server (default 127.0.0.1; pakai 0.0.0.0 jika diakses dari VPS/LAN) */
+  host: string;
+  /** Port HTTP server Web Dashboard (default 3456) */
+  port: number;
+  /** Token API opsional (tambahan selain login akun, atau lewat env WA_GUARD_WEB_TOKEN) */
+  authToken: string;
+  /** Path file untuk menyimpan akun login Web UI (default ./data/web-auth.json) */
+  authFilePath: string;
+  /** Path file JSON untuk menyimpan perubahan konfigurasi dari Web UI */
+  configFilePath: string;
+}
+
 export interface AntiSpamConfig {
   /** Jeda penggabungan pesan berturut-turut dari pelanggan (ms) */
   debounceMs: number;
@@ -134,6 +149,7 @@ export interface WhatsAppGuardAccountConfig {
   blockFrom: string[];
   group: GroupConfig;
   chatStore: ChatStoreConfig;
+  webUi: WebUiConfig;
   openclawGateway: OpenClawGatewayConfig;
   handover: HandoverConfig;
   antiSpam: AntiSpamConfig;
@@ -143,22 +159,40 @@ export interface WhatsAppGuardAccountConfig {
 export type PartialAccountConfig = Partial<
   Omit<
     WhatsAppGuardAccountConfig,
-    "group" | "chatStore" | "openclawGateway" | "handover" | "antiSpam" | "autoReply"
+    "group" | "chatStore" | "webUi" | "openclawGateway" | "handover" | "antiSpam" | "autoReply"
   >
 > & {
   group?: Partial<GroupConfig>;
   chatStore?: Partial<ChatStoreConfig>;
+  webUi?: Partial<WebUiConfig>;
   openclawGateway?: Partial<OpenClawGatewayConfig>;
   handover?: Partial<HandoverConfig>;
   antiSpam?: Partial<AntiSpamConfig>;
   autoReply?: Partial<AutoReplyConfig>;
 };
 
+export type ConnectionState =
+  | "disconnected"
+  | "connecting"
+  | "qr"
+  | "connected"
+  | "logged_out";
+
+export interface ActivityLogEntry {
+  id: number;
+  timestamp: number;
+  level: "info" | "warn" | "error" | "debug";
+  message: string;
+  meta?: Record<string, unknown>;
+}
+
 export interface PausedChatEntry {
   jid: string;
   pausedAt: number;
-  /** null berarti di-pause permanen via "/bot off" sampai petugas ketik "/bot on" */
+  /** null berarti di-pause permanen sampai petugas/operator mengaktifkan kembali */
   resumeAt: number | null;
+  /** Penanda eksplisit apakah pause bersifat permanen (independen dari reason) */
+  permanent?: boolean;
   reason: "staff_reply" | "staff_group_reply" | "staff_command" | "api";
   lastStaffMessage?: string;
   staffPhone?: string;
@@ -179,6 +213,8 @@ export interface ChatMessageRecord {
   text: string;
   mentionedJids?: string[];
   isHandoverTrigger?: boolean;
+  /** True jika pesan lolos verifikasi & boleh masuk ke konteks AI agent */
+  agentEligible?: boolean;
   createdAt: number;
 }
 
@@ -190,6 +226,12 @@ export interface ChatHistoryFilter {
   search?: string;
   since?: number;
   until?: number;
+  /** Jika true, hanya kembalikan pesan dengan agent_eligible = 1 */
+  agentEligibleOnly?: boolean;
+  /** Keyset pagination: fetch rows with id < beforeId (newer -> older) */
+  beforeId?: number;
+  /** Keyset pagination: fetch rows with id > afterId (older -> newer, returned newest first) */
+  afterId?: number;
   limit?: number;
   offset?: number;
 }

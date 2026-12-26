@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { resolveAccountConfig } from "./config.js";
 import type {
   InboundMessageContext,
@@ -5,13 +7,17 @@ import type {
   OpenClawPluginApi,
   PartialAccountConfig,
   ReplyGenerator,
+  WhatsAppGuardAccountConfig,
 } from "./types.js";
+import { WebDashboardServer } from "./web-server.js";
 import { WhatsAppGuardClient } from "./whatsapp-client.js";
 
 export const CHANNEL_ID = "whatsapp-guard";
 
 export class ChannelManager {
   private readonly clients = new Map<string, WhatsAppGuardClient>();
+  private readonly configs = new Map<string, WhatsAppGuardAccountConfig>();
+  private readonly webServers = new Map<string, WebDashboardServer>();
   private readonly api: OpenClawPluginApi;
 
   constructor(api: OpenClawPluginApi) {
@@ -35,9 +41,32 @@ export class ChannelManager {
     };
     const resolvedId = accountId || section.defaultAccount || "default";
     const accountRaw = section.accounts?.[resolvedId] ?? section;
+    const baseConfig = resolveAccountConfig(accountRaw);
+
+    // Derive isolated default paths for non-default accounts unless explicitly overridden
+    if (resolvedId !== "default") {
+      const safeId = resolvedId.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const accountDir = `./data/${safeId}`;
+      if (!accountRaw.authDir) {
+        baseConfig.authDir = `${accountDir}/wa-auth`;
+      }
+      if (!accountRaw.stateFile) {
+        baseConfig.stateFile = `${accountDir}/handover-state.json`;
+      }
+      if (!accountRaw.chatStore?.sqlitePath) {
+        baseConfig.chatStore.sqlitePath = `${accountDir}/chats.sqlite`;
+      }
+      if (!accountRaw.chatStore?.jsonlDir) {
+        baseConfig.chatStore.jsonlDir = `${accountDir}/chats`;
+      }
+      if (!accountRaw.webUi?.authFilePath) {
+        baseConfig.webUi.authFilePath = `${accountDir}/web-auth.json`;
+      }
+    }
+
     return {
       accountId: resolvedId,
-      config: resolveAccountConfig(accountRaw),
+      config: baseConfig,
     };
   }
 
@@ -84,15 +113,101 @@ export class ChannelManager {
     });
 
     this.clients.set(resolved.accountId, client);
+    this.configs.set(resolved.accountId, resolved.config);
+
+    if (
+      resolved.config.webUi.enabled &&
+      !this.webServers.has(resolved.accountId)
+    ) {
+      const configFilePath = resolved.config.webUi.configFilePath
+        ? path.resolve(process.cwd(), resolved.config.webUi.configFilePath)
+        : undefined;
+
+      const webServer = new WebDashboardServer({
+        webConfig: resolved.config.webUi,
+        logger: this.api.logger,
+        controller: {
+          getClient: () => this.clients.get(resolved.accountId) ?? client,
+          getConfig: () =>
+            this.configs.get(resolved.accountId) ?? resolved.config,
+          configFilePath,
+          updateConfig: async (partial: PartialAccountConfig) => {
+            const current =
+              this.configs.get(resolved.accountId) ?? resolved.config;
+            const merged = resolveAccountConfig({
+              ...current,
+              ...partial,
+              group: { ...current.group, ...(partial.group ?? {}) },
+              chatStore: { ...current.chatStore, ...(partial.chatStore ?? {}) },
+              webUi: { ...current.webUi, ...(partial.webUi ?? {}) },
+              openclawGateway: {
+                ...current.openclawGateway,
+                ...(partial.openclawGateway ?? {}),
+              },
+              handover: { ...current.handover, ...(partial.handover ?? {}) },
+              antiSpam: { ...current.antiSpam, ...(partial.antiSpam ?? {}) },
+              autoReply: { ...current.autoReply, ...(partial.autoReply ?? {}) },
+            });
+
+            if (configFilePath) {
+              try {
+                fs.mkdirSync(path.dirname(configFilePath), { recursive: true });
+                fs.writeFileSync(
+                  configFilePath,
+                  `${JSON.stringify(merged, null, 2)}\n`,
+                  "utf-8",
+                );
+              } catch (err) {
+                this.api.logger?.warn("Gagal menulis configFilePath", {
+                  configFilePath,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+            }
+
+            const prev = this.clients.get(resolved.accountId);
+            this.configs.set(resolved.accountId, merged);
+            if (prev) {
+              await prev.stop();
+            }
+
+            const nextClient = new WhatsAppGuardClient({
+              accountId: resolved.accountId,
+              config: merged,
+              logger: this.api.logger,
+              openClawDispatcher,
+            });
+            this.clients.set(resolved.accountId, nextClient);
+            if (merged.enabled) {
+              void nextClient.start().catch((err) => {
+                this.api.logger?.error("Gagal restart client setelah update config", {
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              });
+            }
+            return merged;
+          },
+        },
+      });
+      this.webServers.set(resolved.accountId, webServer);
+      await webServer.start();
+    }
+
     await client.start();
     return client;
   }
 
   async stopAccount(accountId = "default"): Promise<void> {
+    const webServer = this.webServers.get(accountId);
+    if (webServer) {
+      await webServer.stop();
+      this.webServers.delete(accountId);
+    }
     const client = this.clients.get(accountId);
     if (!client) return;
     await client.stop();
     this.clients.delete(accountId);
+    this.configs.delete(accountId);
   }
 }
 

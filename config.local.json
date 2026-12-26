@@ -1,0 +1,88 @@
+{
+  "enabled": true,
+  "authDir": "./data/wa-auth",
+  "stateFile": "./data/handover-state.json",
+  "ignoreGroups": false,
+  "ignoreStatus": true,
+  "allowSelfChat": true,
+  "allowFrom": [],
+  "blockFrom": [],
+  "group": {
+    "enabled": true,
+    "requireMention": true,
+    "replyOnQuoteBot": true,
+    "triggerOnMentionPhones": [],
+    "allowedGroups": [],
+    "blockedGroups": [],
+    "quoteReply": true
+  },
+  "chatStore": {
+    "enabled": true,
+    "sqlitePath": "./data/chats.sqlite",
+    "enableJsonlMirror": false,
+    "jsonlDir": "./data/chats"
+  },
+  "webUi": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 3456,
+    "authToken": "",
+    "authFilePath": "./data/web-auth.json",
+    "configFilePath": "D:\\Openclaw\\openclaw-whatsapp-custom\\config.local.json"
+  },
+  "openclawGateway": {
+    "enabled": false,
+    "url": "http://127.0.0.1:18789",
+    "token": "",
+    "agentId": "main",
+    "model": "openclaw",
+    "systemPrompt": "",
+    "historyMessages": 10,
+    "timeoutMs": 30000
+  },
+  "handover": {
+    "enabled": true,
+    "pauseDurationMinutes": 60,
+    "commandPrefix": "/bot",
+    "botMessageTtlMs": 120000,
+    "staffPhones": [],
+    "resumeOnCustomerMessage": true,
+    "minStaffSilenceMinutes": 10
+  },
+  "antiSpam": {
+    "debounceMs": 3500,
+    "minReplyDelayMs": 2000,
+    "maxReplyDelayMs": 6000,
+    "simulateTyping": true,
+    "markAsRead": true,
+    "minReadDelayMs": 800,
+    "maxReadDelayMs": 2000,
+    "maxInboundPerMinute": 10,
+    "floodMuteMinutes": 15,
+    "maxRepliesPerContactPerHour": 12,
+    "minIntervalPerContactMs": 5000,
+    "maxGlobalMessagesPerMinute": 18,
+    "maxGlobalMessagesPerHour": 200,
+    "duplicateWindowMs": 60000
+  },
+  "autoReply": {
+    "enabled": true,
+    "useOpenClawAgent": true,
+    "preferAgentOverRules": true,
+    "fallbackMessage": "Halo! Terima kasih sudah menghubungi kami. Pesan Anda sudah kami terima dan petugas kami akan segera membantu Anda.",
+    "rules": [
+      {
+        "id": "greeting",
+        "matchType": "regex",
+        "pattern": "^(halo|hai|hi|hello|assalamualaikum|permisi|selamat\\s+(pagi|siang|sore|malam))\\b",
+        "reply": "Halo {{name}}! Selamat datang. Ada yang bisa kami bantu hari ini?"
+      },
+      {
+        "id": "hours",
+        "matchType": "regex",
+        "pattern": "jam buka|jam operasional|buka jam",
+        "reply": "Jam operasional kami adalah Senin–Sabtu pukul 08.00–17.00 WIB. Silakan tinggalkan pesan Anda, petugas kami akan segera membalas."
+      }
+    ]
+  }
+}

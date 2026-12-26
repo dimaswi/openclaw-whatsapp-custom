@@ -18,6 +18,8 @@ import { normalizePhone, toWhatsAppJid } from "./config.js";
 import { HandoverManager } from "./handover.js";
 import { OpenClawGatewayBridge } from "./openclaw-bridge.js";
 import type {
+  ActivityLogEntry,
+  ConnectionState,
   GroupConfig,
   InboundMessageContext,
   OpenClawLogger,
@@ -223,10 +225,19 @@ export class WhatsAppGuardClient {
   private sock: WASocket | null = null;
   private isConnected = false;
   private isStopping = false;
+  private connectSeq = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private botPhone = "";
   private botLid = "";
+  private connectionState: ConnectionState = "disconnected";
+  private currentQr: string | null = null;
+  private qrUpdatedAt: number | null = null;
+  private connectedAt: number | null = null;
+  private lastError: string | null = null;
+  private logSeq = 0;
+  private readonly recentLogs: ActivityLogEntry[] = [];
+  private readonly maxRecentLogs = 200;
 
   /**
    * Keeps the latest inbound WAMessage per JID so group replies can quote it.
@@ -247,7 +258,7 @@ export class WhatsAppGuardClient {
   }) {
     this.accountId = options.accountId;
     this.config = options.config;
-    this.logger = options.logger ?? {
+    const baseLogger: OpenClawLogger = options.logger ?? {
       info: (msg, meta) =>
         console.log(`[wa-guard:${this.accountId}] ${msg}`, meta ?? ""),
       warn: (msg, meta) =>
@@ -255,18 +266,38 @@ export class WhatsAppGuardClient {
       error: (msg, meta) =>
         console.error(`[wa-guard:${this.accountId}] ${msg}`, meta ?? ""),
     };
+    this.logger = {
+      info: (msg, meta) => {
+        this.pushLog("info", msg, meta);
+        baseLogger.info(msg, meta);
+      },
+      warn: (msg, meta) => {
+        this.pushLog("warn", msg, meta);
+        baseLogger.warn(msg, meta);
+      },
+      error: (msg, meta) => {
+        this.pushLog("error", msg, meta);
+        baseLogger.error(msg, meta);
+      },
+      debug: (msg, meta) => {
+        this.pushLog("debug", msg, meta);
+        baseLogger.debug?.(msg, meta);
+      },
+    };
 
     this.handover = new HandoverManager(this.config.handover, {
       stateFile: this.config.stateFile,
     });
     this.antiSpam = new AntiSpamEngine(this.config.antiSpam);
-    this.chatStore = new ChatStore(this.config.chatStore);
+    this.chatStore = new ChatStore(this.config.chatStore, this.accountId);
 
     let dispatcher = options.openClawDispatcher;
     if (!dispatcher && this.config.openclawGateway.enabled) {
       const bridge = new OpenClawGatewayBridge(this.config.openclawGateway, {
         chatStore: this.chatStore,
         logger: this.logger,
+        blockFrom: this.config.blockFrom,
+        allowFrom: this.config.allowFrom,
       });
       dispatcher = (ctx) => bridge.generateReply(ctx);
       this.logger.info(
@@ -277,48 +308,185 @@ export class WhatsAppGuardClient {
     this.autoReply = new AutoReplyEngine(this.config.autoReply, dispatcher);
   }
 
+  private isSocketOpen(): boolean {
+    if (!this.sock || !this.isConnected || this.isStopping) return false;
+    const ws = (this.sock as unknown as {
+      ws?: { isOpen?: boolean; isClosed?: boolean; readyState?: number };
+    }).ws;
+    if (ws) {
+      if (typeof ws.isClosed === "boolean" && ws.isClosed) return false;
+      if (typeof ws.isOpen === "boolean" && !ws.isOpen) return false;
+      if (typeof ws.readyState === "number" && ws.readyState !== 1) return false;
+    }
+    return true;
+  }
+
   async start(): Promise<void> {
     if (!this.config.enabled) {
       this.logger.info("Account disabled in config; skipping start.");
       return;
     }
 
+    if (this.sock || this.connectionState === "connecting") {
+      return;
+    }
+
     this.isStopping = false;
+    this.lastError = null;
+    this.connectionState = "connecting";
     fs.mkdirSync(this.config.authDir, { recursive: true });
     await this.connect();
   }
 
-  async stop(): Promise<void> {
+  async disconnect(): Promise<void> {
     this.isStopping = true;
+    this.connectSeq += 1;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.antiSpam.dispose();
-    this.chatStore.close();
-    if (this.sock) {
+    const prevSock = this.sock;
+    this.sock = null;
+    if (prevSock) {
       try {
-        this.sock.end(undefined);
+        prevSock.ev.removeAllListeners("connection.update");
+        prevSock.ev.removeAllListeners("messages.upsert");
+        prevSock.ev.removeAllListeners("creds.update");
       } catch {
-        // Ignore shutdown errors
+        // Ignore listener cleanup errors
       }
-      this.sock = null;
+      try {
+        prevSock.end(undefined);
+      } catch {
+        // Ignore disconnect errors
+      }
     }
     this.isConnected = false;
+    this.connectedAt = null;
+    this.currentQr = null;
+    this.qrUpdatedAt = null;
+    this.connectionState = "disconnected";
+    this.logger.info("Koneksi WhatsApp diputus.");
+  }
+
+  async reconnect(): Promise<void> {
+    await this.disconnect();
+    this.isStopping = false;
+    this.reconnectAttempts = 0;
+    this.lastError = null;
+    this.connectionState = "connecting";
+    fs.mkdirSync(this.config.authDir, { recursive: true });
+    await this.connect();
+  }
+
+  async resetAuthAndReconnect(): Promise<void> {
+    if (this.sock && this.isConnected) {
+      try {
+        await this.sock.logout();
+      } catch {
+        // Best-effort logout before clearing local authDir
+      }
+    }
+    await this.disconnect();
+    try {
+      fs.rmSync(this.config.authDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+    this.botPhone = "";
+    this.botLid = "";
+    this.connectedAt = null;
+    this.logger.info("Sesi authDir dihapus; memulai pairing QR baru.");
+    await this.reconnect();
+  }
+
+  async stop(): Promise<void> {
+    await this.disconnect();
+    this.antiSpam.dispose();
+    this.chatStore.close();
     this.logger.info("WhatsApp Guard client stopped.");
+  }
+
+  getQrState(): {
+    connectionState: ConnectionState;
+    qr: string | null;
+    qrUpdatedAt: number | null;
+    botPhone: string;
+    connected: boolean;
+    lastError: string | null;
+  } {
+    const liveConnected = this.isSocketOpen();
+    if (this.isConnected && !liveConnected) {
+      this.isConnected = false;
+      if (this.connectionState === "connected") {
+        this.connectionState = this.isStopping ? "disconnected" : "connecting";
+      }
+    }
+    return {
+      connectionState: this.connectionState,
+      qr: this.currentQr,
+      qrUpdatedAt: this.qrUpdatedAt,
+      botPhone: this.botPhone,
+      connected: liveConnected,
+      lastError: this.lastError,
+    };
+  }
+
+  getRecentLogs(limit = 100): ActivityLogEntry[] {
+    const safeLimit = Math.min(Math.max(limit, 1), this.maxRecentLogs);
+    return this.recentLogs.slice(-safeLimit).reverse();
+  }
+
+  private pushLog(
+    level: ActivityLogEntry["level"],
+    message: string,
+    meta?: Record<string, unknown>,
+  ): void {
+    this.logSeq += 1;
+    this.recentLogs.push({
+      id: this.logSeq,
+      timestamp: Date.now(),
+      level,
+      message,
+      meta,
+    });
+    if (this.recentLogs.length > this.maxRecentLogs) {
+      this.recentLogs.shift();
+    }
   }
 
   getStatus(): {
     accountId: string;
     connected: boolean;
+    connectionState: ConnectionState;
     botPhone: string;
+    botLid: string;
+    hasQr: boolean;
+    qrUpdatedAt: number | null;
+    connectedAt: number | null;
+    reconnectAttempts: number;
+    lastError: string | null;
     pausedCount: number;
     antiSpam: ReturnType<AntiSpamEngine["getStats"]>;
   } {
+    const liveConnected = this.isSocketOpen();
+    if (this.isConnected && !liveConnected) {
+      this.isConnected = false;
+      if (this.connectionState === "connected") {
+        this.connectionState = this.isStopping ? "disconnected" : "connecting";
+      }
+    }
     return {
       accountId: this.accountId,
-      connected: this.isConnected,
+      connected: liveConnected,
+      connectionState: this.connectionState,
       botPhone: this.botPhone,
+      botLid: this.botLid,
+      hasQr: Boolean(this.currentQr),
+      qrUpdatedAt: this.qrUpdatedAt,
+      connectedAt: this.connectedAt,
+      reconnectAttempts: this.reconnectAttempts,
+      lastError: this.lastError,
       pausedCount: this.handover.listPaused().length,
       antiSpam: this.antiSpam.getStats(),
     };
@@ -444,8 +612,13 @@ export class WhatsAppGuardClient {
   }
 
   private async connect(): Promise<void> {
+    const mySeq = ++this.connectSeq;
     const { state, saveCreds } = await useMultiFileAuthState(this.config.authDir);
+    if (this.isStopping || mySeq !== this.connectSeq) return;
+
     const { version } = await fetchLatestBaileysVersion();
+    if (this.isStopping || mySeq !== this.connectSeq) return;
+
     const baileysLogger = pino({ level: "warn" });
 
     const sock = makeWASocket({
@@ -465,15 +638,45 @@ export class WhatsAppGuardClient {
     sock.ev.on("creds.update", saveCreds);
 
     sock.ev.on("connection.update", (update) => {
+      // Ignore stale events from a replaced or disconnected socket
+      if (mySeq !== this.connectSeq || this.sock !== sock) return;
+
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
-        this.logger.info("Scan QR code berikut menggunakan WhatsApp di HP:");
-        qrcode.generate(qr, { small: true });
+        this.isConnected = false;
+        this.currentQr = qr;
+        this.qrUpdatedAt = Date.now();
+        this.connectionState = "qr";
+        this.lastError = null;
+        if (this.config.webUi.enabled) {
+          this.logger.info(
+            `QR code siap di-scan melalui Web Dashboard (http://${this.config.webUi.host === "0.0.0.0" ? "127.0.0.1" : this.config.webUi.host}:${this.config.webUi.port}).`,
+          );
+        } else {
+          this.logger.info("Scan QR code berikut menggunakan WhatsApp di HP:");
+          qrcode.generate(qr, { small: true });
+        }
+      }
+
+      if (connection === "connecting") {
+        this.isConnected = false;
+        if (!this.currentQr) {
+          this.connectionState = "connecting";
+        }
       }
 
       if (connection === "open") {
+        if (this.isStopping) {
+          try { sock.end(undefined); } catch { /* ignore */ }
+          return;
+        }
         this.isConnected = true;
+        this.connectionState = "connected";
+        this.currentQr = null;
+        this.qrUpdatedAt = null;
+        this.connectedAt = Date.now();
+        this.lastError = null;
         this.reconnectAttempts = 0;
         this.botPhone = sock.user?.id ? normalizePhone(sock.user.id) : "";
         const userWithLid = sock.user as { id?: string; lid?: string } | undefined;
@@ -485,13 +688,23 @@ export class WhatsAppGuardClient {
 
       if (connection === "close") {
         this.isConnected = false;
+        this.connectedAt = null;
+        this.currentQr = null;
+        this.qrUpdatedAt = null;
+        this.sock = null;
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output
           ?.statusCode;
         const loggedOut = statusCode === DisconnectReason.loggedOut;
 
-        if (this.isStopping) return;
+        if (this.isStopping) {
+          this.connectionState = "disconnected";
+          return;
+        }
 
         if (loggedOut) {
+          this.connectionState = "logged_out";
+          this.lastError =
+            "Sesi WhatsApp logged out. Klik QR Baru untuk pairing ulang.";
           this.logger.error(
             "Sesi WhatsApp logged out. Hapus folder authDir lalu scan QR ulang.",
             { authDir: this.config.authDir },
@@ -499,6 +712,8 @@ export class WhatsAppGuardClient {
           return;
         }
 
+        this.connectionState = "connecting";
+        this.lastError = `Koneksi terputus (code=${statusCode ?? "unknown"})`;
         this.reconnectAttempts += 1;
         const backoffMs = Math.min(
           30_000,
@@ -508,12 +723,14 @@ export class WhatsAppGuardClient {
           `Koneksi terputus (code=${statusCode}). Reconnect dalam ${backoffMs}ms...`,
         );
         this.reconnectTimer = setTimeout(() => {
+          if (this.isStopping || mySeq !== this.connectSeq) return;
           void this.connect();
         }, backoffMs);
       }
     });
 
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
+      if (mySeq !== this.connectSeq || this.sock !== sock) return;
       // Only handle real-time incoming/outgoing notifications (ignore history sync)
       if (type !== "notify") return;
 
@@ -537,7 +754,8 @@ export class WhatsAppGuardClient {
 
     const isGroup = jid.endsWith("@g.us");
     const chatType: "dm" | "group" = isGroup ? "group" : "dm";
-    const text = extractMessageText(msg);
+    const rawText = extractMessageText(msg);
+    const text = rawText.length > 8_000 ? rawText.slice(0, 8_000) : rawText;
     const { mentionedJids, quotedParticipant } = extractMessageContextInfo(msg);
     const now = Date.now();
 
@@ -657,6 +875,7 @@ export class WhatsAppGuardClient {
         text,
         mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
         isHandoverTrigger,
+        agentEligible: true,
         createdAt: now,
       });
 
@@ -673,22 +892,22 @@ export class WhatsAppGuardClient {
       return;
     }
 
-    // Save inbound customer/patient message to ChatStore
-    this.chatStore.saveMessage({
-      accountId: this.accountId,
-      chatJid: jid,
-      chatType,
-      senderJid,
-      senderPhone,
-      senderName: pushName,
-      direction: "inbound",
-      messageId: msg.key.id ?? undefined,
-      text,
-      mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
-      createdAt: now,
-    });
+    // 2b. Allowlist / Blocklist enforcement BEFORE any persistence or flood state
+    if (this.config.blockFrom.length > 0) {
+      const blocked = this.config.blockFrom.some(
+        (num) => normalizePhone(num) === senderPhone,
+      );
+      if (blocked) return;
+    }
 
-    // 2b. Group filter & @mention tag trigger check
+    if (this.config.allowFrom.length > 0 && !isGroup) {
+      const allowed = this.config.allowFrom.some(
+        (num) => normalizePhone(num) === senderPhone,
+      );
+      if (!allowed) return;
+    }
+
+    // 2c. Group filter & @mention tag trigger check BEFORE persistence into agent context
     if (isGroup) {
       if (this.config.ignoreGroups || !this.config.group.enabled) {
         return;
@@ -712,24 +931,36 @@ export class WhatsAppGuardClient {
       }
     }
 
-    // 2c. Allowlist / Blocklist enforcement (for sender)
-    if (this.config.blockFrom.length > 0) {
-      const blocked = this.config.blockFrom.some(
-        (num) => normalizePhone(num) === senderPhone,
-      );
-      if (blocked) return;
+    // 2d. Anti-spam inbound flood detection BEFORE persistence to prevent DB exhaustion
+    const flood = this.antiSpam.checkInboundFlood(jid);
+    if (!flood.allowed) {
+      if (flood.newlyMuted) {
+        this.logger.warn(
+          `Terdeteksi flood/spam dari ${jid}. Nomor di-mute sementara selama ${this.config.antiSpam.floodMuteMinutes} menit.`,
+        );
+      }
+      return;
     }
 
-    if (this.config.allowFrom.length > 0 && !isGroup) {
-      const allowed = this.config.allowFrom.some(
-        (num) => normalizePhone(num) === senderPhone,
-      );
-      if (!allowed) return;
-    }
+    // Persist verified, flood-admitted, eligible inbound message to ChatStore
+    this.chatStore.saveMessage({
+      accountId: this.accountId,
+      chatJid: jid,
+      chatType,
+      senderJid,
+      senderPhone,
+      senderName: pushName,
+      direction: "inbound",
+      messageId: msg.key.id ?? undefined,
+      text,
+      mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
+      agentEligible: true,
+      createdAt: now,
+    });
 
-    // 2d. Handover evaluation:
+    // 2e. Handover evaluation:
     // If patient chats again after minStaffSilenceMinutes -> auto-resume bot!
-    // If still in active handover window -> stay silent.
+    // If still in active handover window (or permanently paused) -> stay silent.
     const handoverEval = this.handover.evaluateCustomerMessage(jid);
     if (handoverEval.paused) {
       this.logger.info(
@@ -741,17 +972,6 @@ export class WhatsAppGuardClient {
       this.logger.info(
         `Pasien/pelanggan di ${jid} mengirim chat baru -> Bot otomatis AKTIF kembali.`,
       );
-    }
-
-    // 2e. Anti-spam inbound flood detection
-    const flood = this.antiSpam.checkInboundFlood(jid);
-    if (!flood.allowed) {
-      if (flood.newlyMuted) {
-        this.logger.warn(
-          `Terdeteksi flood/spam dari ${jid}. Nomor di-mute sementara selama ${this.config.antiSpam.floodMuteMinutes} menit.`,
-        );
-      }
-      return;
     }
 
     // Natural delayed read receipt

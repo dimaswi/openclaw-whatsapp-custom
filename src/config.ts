@@ -24,6 +24,14 @@ export const DEFAULT_ACCOUNT_CONFIG: WhatsAppGuardAccountConfig = {
     enableJsonlMirror: false,
     jsonlDir: "./data/chats",
   },
+  webUi: {
+    enabled: false,
+    host: "127.0.0.1",
+    port: 3456,
+    authToken: "",
+    authFilePath: "./data/web-auth.json",
+    configFilePath: "./config.local.json",
+  },
   openclawGateway: {
     enabled: false,
     url: "http://127.0.0.1:18789",
@@ -112,6 +120,29 @@ export function resolveAccountConfig(
     chatStore: {
       ...DEFAULT_ACCOUNT_CONFIG.chatStore,
       ...(input.chatStore ?? {}),
+    },
+    webUi: {
+      ...DEFAULT_ACCOUNT_CONFIG.webUi,
+      ...(input.webUi ?? {}),
+      host:
+        input.webUi?.host ||
+        process.env.WA_GUARD_WEB_HOST ||
+        DEFAULT_ACCOUNT_CONFIG.webUi.host,
+      port:
+        input.webUi?.port ??
+        (process.env.WA_GUARD_WEB_PORT
+          ? Number(process.env.WA_GUARD_WEB_PORT)
+          : DEFAULT_ACCOUNT_CONFIG.webUi.port),
+      authToken:
+        input.webUi?.authToken ||
+        process.env.WA_GUARD_WEB_TOKEN ||
+        DEFAULT_ACCOUNT_CONFIG.webUi.authToken,
+      authFilePath:
+        input.webUi?.authFilePath ||
+        DEFAULT_ACCOUNT_CONFIG.webUi.authFilePath,
+      configFilePath:
+        input.webUi?.configFilePath ||
+        DEFAULT_ACCOUNT_CONFIG.webUi.configFilePath,
     },
     openclawGateway: {
       ...DEFAULT_ACCOUNT_CONFIG.openclawGateway,

@@ -127,8 +127,9 @@ export class HandoverManager {
       return { paused: false, resumedByCustomer: false };
     }
 
-    // Permanent manual `/bot off` stays off until `/bot on`
-    if (entry.reason === "staff_command" && entry.resumeAt === null) {
+    // Any permanent pause (whether from `/bot off` or administrative API) must
+    // NEVER be overridden by a remote customer message.
+    if (entry.permanent || entry.resumeAt === null) {
       return { paused: true, resumedByCustomer: false };
     }
 
@@ -160,13 +161,14 @@ export class HandoverManager {
   ): PausedChatEntry {
     const now = this.nowFn();
     const minutes = options?.durationMinutes ?? this.config.pauseDurationMinutes;
-    const resumeAt =
-      options?.permanent || minutes <= 0 ? null : now + minutes * 60_000;
+    const isPermanent = Boolean(options?.permanent || minutes <= 0);
+    const resumeAt = isPermanent ? null : now + minutes * 60_000;
 
     const entry: PausedChatEntry = {
       jid,
       pausedAt: now,
       resumeAt,
+      permanent: isPermanent,
       reason: options?.reason ?? "staff_reply",
       lastStaffMessage: options?.lastStaffMessage,
       staffPhone: options?.staffPhone,
@@ -291,8 +293,13 @@ export class HandoverManager {
 
       const now = this.nowFn();
       for (const entry of parsed.pausedChats) {
-        if (entry.resumeAt === null || entry.resumeAt > now) {
-          this.pausedChats.set(entry.jid, entry);
+        const isPermanent = Boolean(entry.permanent || entry.resumeAt === null);
+        if (isPermanent || (entry.resumeAt !== null && entry.resumeAt > now)) {
+          this.pausedChats.set(entry.jid, {
+            ...entry,
+            permanent: isPermanent,
+            resumeAt: isPermanent ? null : entry.resumeAt,
+          });
         }
       }
     } catch {

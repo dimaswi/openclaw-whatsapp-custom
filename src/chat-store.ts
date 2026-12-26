@@ -10,11 +10,29 @@ import type {
 export interface ChatSummary {
   chatJid: string;
   chatType: "dm" | "group";
+  contactName: string;
+  contactPhone: string;
   messageCount: number;
   lastMessageAt: number;
   lastMessageText: string;
   lastSenderName: string;
   lastDirection: string;
+}
+
+export interface ChatStoreStats {
+  enabled: boolean;
+  sqlitePath: string;
+  fileSizeBytes: number;
+  totalMessages: number;
+  totalChats: number;
+  dmChats: number;
+  groupChats: number;
+  byDirection: {
+    inbound: number;
+    outbound_bot: number;
+    outbound_staff: number;
+  };
+  tables: Array<{ name: string; rowCount: number }>;
 }
 
 interface RawMessageRow {
@@ -30,15 +48,26 @@ interface RawMessageRow {
   text: string;
   mentioned_jids: string | null;
   is_handover_trigger: number;
+  agent_eligible: number;
   created_at: number;
 }
+
+const MAX_STORED_TEXT_CHARS = 8_000;
+const MAX_STORED_MESSAGES_PER_ACCOUNT = 100_000;
 
 function sanitizeFilename(jid: string): string {
   return jid.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
-function csvEscape(val: unknown): string {
-  const str = val === null || val === undefined ? "" : String(val);
+/**
+ * Neutralizes spreadsheet formula injection (=, +, -, @, tab, CR, including
+ * after leading whitespace/control chars) before applying RFC-4180 CSV quoting.
+ */
+export function csvEscape(val: unknown): string {
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[\s\x00-\x1f]*[=+\-@]/.test(str) || /^[\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -47,10 +76,13 @@ function csvEscape(val: unknown): string {
 
 export class ChatStore {
   private readonly config: ChatStoreConfig;
+  private readonly defaultAccountId?: string;
   private db: DatabaseSync | null = null;
+  private writesSincePrune = 0;
 
-  constructor(config: ChatStoreConfig) {
+  constructor(config: ChatStoreConfig, defaultAccountId?: string) {
     this.config = config;
+    this.defaultAccountId = defaultAccountId;
     if (this.config.enabled) {
       this.initDatabase();
     }
@@ -78,13 +110,32 @@ export class ChatStore {
         text TEXT NOT NULL,
         mentioned_jids TEXT,
         is_handover_trigger INTEGER NOT NULL DEFAULT 0,
+        agent_eligible INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_account_jid_id
+        ON chat_messages (account_id, chat_jid, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_account_id
+        ON chat_messages (account_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_chat_messages_jid_time
         ON chat_messages (chat_jid, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_chat_messages_phone_time
         ON chat_messages (sender_phone, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_direction_id
+        ON chat_messages (direction, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_created_id
+        ON chat_messages (created_at DESC, id DESC);
     `);
+
+    // Migrate pre-existing SQLite databases that lack `agent_eligible`
+    const cols = this.db
+      .prepare("PRAGMA table_info(chat_messages)")
+      .all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "agent_eligible")) {
+      this.db.exec(
+        "ALTER TABLE chat_messages ADD COLUMN agent_eligible INTEGER NOT NULL DEFAULT 1",
+      );
+    }
 
     if (this.config.enableJsonlMirror) {
       fs.mkdirSync(this.config.jsonlDir, { recursive: true });
@@ -93,6 +144,14 @@ export class ChatStore {
 
   saveMessage(record: ChatMessageRecord): number | null {
     if (!this.config.enabled || !this.db) return null;
+
+    const accountId = record.accountId || this.defaultAccountId || "default";
+    const boundedText =
+      record.text.length > MAX_STORED_TEXT_CHARS
+        ? record.text.slice(0, MAX_STORED_TEXT_CHARS)
+        : record.text;
+    const boundedSenderName = (record.senderName ?? "").slice(0, 128);
+    const agentEligible = record.agentEligible === false ? 0 : 1;
 
     const stmt = this.db.prepare(`
       INSERT INTO chat_messages (
@@ -107,55 +166,98 @@ export class ChatStore {
         text,
         mentioned_jids,
         is_handover_trigger,
+        agent_eligible,
         created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
-      record.accountId,
+      accountId,
       record.chatJid,
       record.chatType,
       record.senderJid,
       record.senderPhone,
-      record.senderName ?? "",
+      boundedSenderName,
       record.direction,
       record.messageId ?? null,
-      record.text,
+      boundedText,
       record.mentionedJids ? JSON.stringify(record.mentionedJids) : null,
       record.isHandoverTrigger ? 1 : 0,
+      agentEligible,
       record.createdAt,
     );
 
     const insertedId = Number(result.lastInsertRowid);
 
+    // Periodically enforce per-account row retention budget
+    this.writesSincePrune += 1;
+    if (this.writesSincePrune >= 250) {
+      this.writesSincePrune = 0;
+      this.pruneOldMessages(accountId);
+    }
+
     if (this.config.enableJsonlMirror) {
-      this.appendJsonl({ ...record, id: insertedId });
+      this.appendJsonl({
+        ...record,
+        accountId,
+        senderName: boundedSenderName,
+        text: boundedText,
+        agentEligible: agentEligible === 1,
+        id: insertedId,
+      });
     }
 
     return insertedId;
   }
 
-  getHistory(filter: ChatHistoryFilter = {}): ChatMessageRecord[] {
-    if (!this.config.enabled || !this.db) return [];
+  private pruneOldMessages(accountId: string): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `
+          DELETE FROM chat_messages
+          WHERE account_id = ?
+            AND id NOT IN (
+              SELECT id FROM chat_messages
+              WHERE account_id = ?
+              ORDER BY id DESC
+              LIMIT ?
+            )
+        `,
+        )
+        .run(accountId, accountId, MAX_STORED_MESSAGES_PER_ACCOUNT);
+    } catch {
+      // Best-effort retention cleanup
+    }
+  }
 
+  private buildWhereClause(filter: ChatHistoryFilter): {
+    clauses: string[];
+    params: Array<string | number>;
+  } {
     const clauses: string[] = [];
     const params: Array<string | number> = [];
 
-    if (filter.accountId) {
+    const effectiveAccountId = filter.accountId ?? this.defaultAccountId;
+    if (effectiveAccountId) {
       clauses.push("account_id = ?");
-      params.push(filter.accountId);
+      params.push(effectiveAccountId);
     }
     if (filter.chatJid) {
       clauses.push("chat_jid = ?");
       params.push(filter.chatJid);
     }
     if (filter.senderPhone) {
-      clauses.push("sender_phone = ?");
-      params.push(filter.senderPhone);
+      clauses.push("sender_phone LIKE ?");
+      params.push(`%${filter.senderPhone}%`);
     }
     if (filter.direction) {
       clauses.push("direction = ?");
       params.push(filter.direction);
+    }
+    if (filter.agentEligibleOnly) {
+      clauses.push("agent_eligible = 1");
     }
     if (filter.search) {
       clauses.push("text LIKE ?");
@@ -169,24 +271,11 @@ export class ChatStore {
       clauses.push("created_at <= ?");
       params.push(filter.until);
     }
+    return { clauses, params };
+  }
 
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
-    const offset = Math.max(filter.offset ?? 0, 0);
-
-    const sql = `
-      SELECT *
-      FROM chat_messages
-      ${where}
-      ORDER BY created_at DESC, id DESC
-      LIMIT ? OFFSET ?
-    `;
-
-    const rows = this.db
-      .prepare(sql)
-      .all(...params, limit, offset) as unknown as RawMessageRow[];
-
-    return rows.map((row) => ({
+  private mapRow(row: RawMessageRow): ChatMessageRecord {
+    return {
       id: row.id,
       accountId: row.account_id,
       chatJid: row.chat_jid,
@@ -201,14 +290,144 @@ export class ChatStore {
         ? (JSON.parse(row.mentioned_jids) as string[])
         : undefined,
       isHandoverTrigger: row.is_handover_trigger === 1,
+      agentEligible: row.agent_eligible !== 0,
       createdAt: row.created_at,
-    }));
+    };
   }
 
-  listChats(limit = 50): ChatSummary[] {
+  getHistory(filter: ChatHistoryFilter = {}): ChatMessageRecord[] {
+    if (!this.config.enabled || !this.db) return [];
+
+    const { clauses, params } = this.buildWhereClause(filter);
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
+
+    if (typeof filter.beforeId === "number") {
+      clauses.push("id < ?");
+      params.push(filter.beforeId);
+      const where = `WHERE ${clauses.join(" AND ")}`;
+      const rows = this.db
+        .prepare(`SELECT * FROM chat_messages ${where} ORDER BY id DESC LIMIT ?`)
+        .all(...params, limit) as unknown as RawMessageRow[];
+      return rows.map((r) => this.mapRow(r));
+    }
+
+    if (typeof filter.afterId === "number") {
+      clauses.push("id > ?");
+      params.push(filter.afterId);
+      const where = `WHERE ${clauses.join(" AND ")}`;
+      const rows = this.db
+        .prepare(`SELECT * FROM chat_messages ${where} ORDER BY id ASC LIMIT ?`)
+        .all(...params, limit) as unknown as RawMessageRow[];
+      return rows.reverse().map((r) => this.mapRow(r));
+    }
+
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const offset = Math.max(filter.offset ?? 0, 0);
+
+    const sql = `
+      SELECT *
+      FROM chat_messages
+      ${where}
+      ORDER BY id DESC
+      LIMIT ? OFFSET ?
+    `;
+
+    const rows = this.db
+      .prepare(sql)
+      .all(...params, limit, offset) as unknown as RawMessageRow[];
+
+    return rows.map((r) => this.mapRow(r));
+  }
+
+  /**
+   * Keyset-paginated query that stays O(log N) even at 100k+ rows by avoiding OFFSET scans.
+   */
+  getHistoryPage(filter: ChatHistoryFilter = {}): {
+    messages: ChatMessageRecord[];
+    hasNext: boolean;
+    hasPrev: boolean;
+    nextCursor: number | null;
+    prevCursor: number | null;
+    queryMs: number;
+  } {
+    const t0 = performance.now();
+    if (!this.config.enabled || !this.db) {
+      return {
+        messages: [],
+        hasNext: false,
+        hasPrev: false,
+        nextCursor: null,
+        prevCursor: null,
+        queryMs: 0,
+      };
+    }
+
+    const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
+    const { clauses, params } = this.buildWhereClause(filter);
+
+    let rows: RawMessageRow[] = [];
+    let hasNext = false;
+    let hasPrev = false;
+
+    if (typeof filter.beforeId === "number") {
+      clauses.push("id < ?");
+      params.push(filter.beforeId);
+      const where = `WHERE ${clauses.join(" AND ")}`;
+      const fetched = this.db
+        .prepare(`SELECT * FROM chat_messages ${where} ORDER BY id DESC LIMIT ?`)
+        .all(...params, limit + 1) as unknown as RawMessageRow[];
+      hasNext = fetched.length > limit;
+      rows = hasNext ? fetched.slice(0, limit) : fetched;
+      hasPrev = true;
+    } else if (typeof filter.afterId === "number") {
+      clauses.push("id > ?");
+      params.push(filter.afterId);
+      const where = `WHERE ${clauses.join(" AND ")}`;
+      const fetched = this.db
+        .prepare(`SELECT * FROM chat_messages ${where} ORDER BY id ASC LIMIT ?`)
+        .all(...params, limit + 1) as unknown as RawMessageRow[];
+      hasPrev = fetched.length > limit;
+      const sliced = hasPrev ? fetched.slice(0, limit) : fetched;
+      rows = sliced.reverse();
+      hasNext = true;
+    } else {
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+      const offset = Math.max(filter.offset ?? 0, 0);
+      const fetched = this.db
+        .prepare(
+          `SELECT * FROM chat_messages ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+        )
+        .all(...params, limit + 1, offset) as unknown as RawMessageRow[];
+      hasNext = fetched.length > limit;
+      rows = hasNext ? fetched.slice(0, limit) : fetched;
+      hasPrev = offset > 0;
+    }
+
+    const messages = rows.map((r) => this.mapRow(r));
+    const firstId = messages[0]?.id ?? null;
+    const lastId = messages[messages.length - 1]?.id ?? null;
+    const queryMs = Math.round((performance.now() - t0) * 100) / 100;
+
+    return {
+      messages,
+      hasNext,
+      hasPrev,
+      nextCursor: hasNext ? lastId : null,
+      prevCursor: hasPrev ? firstId : null,
+      queryMs,
+    };
+  }
+
+  listChats(limit = 50, accountId?: string): ChatSummary[] {
     if (!this.config.enabled || !this.db) return [];
 
     const safeLimit = Math.min(Math.max(limit, 1), 500);
+    const effectiveAccountId = accountId ?? this.defaultAccountId;
+    const accountClause = effectiveAccountId ? "WHERE account_id = ?" : "";
+    const params: Array<string | number> = effectiveAccountId
+      ? [effectiveAccountId, safeLimit]
+      : [safeLimit];
+
     const sql = `
       SELECT
         m.chat_jid,
@@ -217,18 +436,45 @@ export class ChatStore {
         m.created_at AS last_message_at,
         m.text AS last_message_text,
         m.sender_name AS last_sender_name,
-        m.direction AS last_direction
+        m.direction AS last_direction,
+        COALESCE(
+          (
+            SELECT ib.sender_name
+            FROM chat_messages ib
+            WHERE ib.account_id = m.account_id
+              AND ib.chat_jid = m.chat_jid
+              AND ib.direction = 'inbound'
+              AND TRIM(ib.sender_name) != ''
+            ORDER BY ib.id DESC
+            LIMIT 1
+          ),
+          ''
+        ) AS contact_name,
+        COALESCE(
+          (
+            SELECT ib.sender_phone
+            FROM chat_messages ib
+            WHERE ib.account_id = m.account_id
+              AND ib.chat_jid = m.chat_jid
+              AND ib.direction = 'inbound'
+              AND TRIM(ib.sender_phone) != ''
+            ORDER BY ib.id DESC
+            LIMIT 1
+          ),
+          ''
+        ) AS contact_phone
       FROM (
-        SELECT chat_jid, MAX(id) AS max_id, COUNT(*) AS message_count
+        SELECT account_id, chat_jid, MAX(id) AS max_id, COUNT(*) AS message_count
         FROM chat_messages
-        GROUP BY chat_jid
+        ${accountClause}
+        GROUP BY account_id, chat_jid
       ) stats
       JOIN chat_messages m ON m.id = stats.max_id
       ORDER BY m.created_at DESC
       LIMIT ?
     `;
 
-    const rows = this.db.prepare(sql).all(safeLimit) as Array<{
+    const rows = this.db.prepare(sql).all(...params) as Array<{
       chat_jid: string;
       chat_type: "dm" | "group";
       message_count: number;
@@ -236,11 +482,15 @@ export class ChatStore {
       last_message_text: string;
       last_sender_name: string;
       last_direction: string;
+      contact_name: string;
+      contact_phone: string;
     }>;
 
     return rows.map((r) => ({
       chatJid: r.chat_jid,
       chatType: r.chat_type,
+      contactName: r.contact_name,
+      contactPhone: r.contact_phone || r.chat_jid.split("@")[0] || "",
       messageCount: r.message_count,
       lastMessageAt: r.last_message_at,
       lastMessageText: r.last_message_text,
@@ -280,6 +530,156 @@ export class ChatStore {
     );
 
     return [header, ...lines].join("\n");
+  }
+
+  countHistory(filter: ChatHistoryFilter = {}): number {
+    if (!this.config.enabled || !this.db) return 0;
+
+    const { clauses, params } = this.buildWhereClause(filter);
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM chat_messages ${where}`)
+      .get(...params) as { cnt?: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
+  getStats(accountId?: string): ChatStoreStats {
+    const empty: ChatStoreStats = {
+      enabled: this.config.enabled,
+      sqlitePath: this.config.sqlitePath,
+      fileSizeBytes: 0,
+      totalMessages: 0,
+      totalChats: 0,
+      dmChats: 0,
+      groupChats: 0,
+      byDirection: {
+        inbound: 0,
+        outbound_bot: 0,
+        outbound_staff: 0,
+      },
+      tables: [],
+    };
+    if (!this.config.enabled || !this.db) return empty;
+
+    const effectiveAccountId = accountId ?? this.defaultAccountId;
+    const whereClause = effectiveAccountId ? "WHERE account_id = ?" : "";
+    const whereParams: Array<string> = effectiveAccountId
+      ? [effectiveAccountId]
+      : [];
+
+    let fileSizeBytes = 0;
+    if (
+      this.config.sqlitePath !== ":memory:" &&
+      fs.existsSync(this.config.sqlitePath)
+    ) {
+      try {
+        fileSizeBytes = fs.statSync(this.config.sqlitePath).size;
+      } catch {
+        fileSizeBytes = 0;
+      }
+    }
+
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM chat_messages ${whereClause}`)
+      .get(...whereParams) as { cnt?: number } | undefined;
+    const totalMessages = Number(totalRow?.cnt ?? 0);
+
+    const chatRows = this.db
+      .prepare(
+        `SELECT chat_type, COUNT(DISTINCT chat_jid) AS cnt FROM chat_messages ${whereClause} GROUP BY chat_type`,
+      )
+      .all(...whereParams) as Array<{ chat_type: string; cnt: number }>;
+    let dmChats = 0;
+    let groupChats = 0;
+    for (const r of chatRows) {
+      if (r.chat_type === "group") groupChats = Number(r.cnt ?? 0);
+      else dmChats += Number(r.cnt ?? 0);
+    }
+
+    const dirRows = this.db
+      .prepare(
+        `SELECT direction, COUNT(*) AS cnt FROM chat_messages ${whereClause} GROUP BY direction`,
+      )
+      .all(...whereParams) as Array<{ direction: string; cnt: number }>;
+    const byDirection = {
+      inbound: 0,
+      outbound_bot: 0,
+      outbound_staff: 0,
+    };
+    for (const r of dirRows) {
+      if (r.direction === "inbound") byDirection.inbound = Number(r.cnt ?? 0);
+      if (r.direction === "outbound_bot")
+        byDirection.outbound_bot = Number(r.cnt ?? 0);
+      if (r.direction === "outbound_staff")
+        byDirection.outbound_staff = Number(r.cnt ?? 0);
+    }
+
+    const tableRows = this.db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all() as Array<{ name: string }>;
+    const tables = tableRows.map((t) => {
+      const safeName = t.name.replace(/"/g, '""');
+      const cntRow = this.db!
+        .prepare(`SELECT COUNT(*) AS cnt FROM "${safeName}"`)
+        .get() as { cnt?: number } | undefined;
+      return { name: t.name, rowCount: Number(cntRow?.cnt ?? 0) };
+    });
+
+    return {
+      enabled: true,
+      sqlitePath: this.config.sqlitePath,
+      fileSizeBytes,
+      totalMessages,
+      totalChats: dmChats + groupChats,
+      dmChats,
+      groupChats,
+      byDirection,
+      tables,
+    };
+  }
+
+  /**
+   * Executes a strictly read-only SQLite query (SELECT / PRAGMA / EXPLAIN)
+   * for inspection from the Web UI.
+   */
+  runReadOnlyQuery(
+    sql: string,
+    maxRows = 200,
+  ): { columns: string[]; rows: Record<string, unknown>[]; truncated: boolean } {
+    if (!this.config.enabled || !this.db) {
+      throw new Error("ChatStore SQLite is disabled or not initialized.");
+    }
+
+    const trimmed = sql.trim().replace(/;+\s*$/, "");
+    if (!trimmed) {
+      throw new Error("SQL query tidak boleh kosong.");
+    }
+    if (trimmed.includes(";")) {
+      throw new Error("Hanya satu statement SQL yang diizinkan.");
+    }
+    if (!/^(SELECT|PRAGMA|EXPLAIN|WITH)\b/i.test(trimmed)) {
+      throw new Error(
+        "Hanya query read-only (SELECT / WITH / PRAGMA / EXPLAIN) yang diizinkan.",
+      );
+    }
+    if (
+      /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX)\b/i.test(
+        trimmed,
+      )
+    ) {
+      throw new Error("Perintah modifikasi database tidak diizinkan di viewer.");
+    }
+
+    const safeMax = Math.min(Math.max(maxRows, 1), 1000);
+    const rawRows = this.db
+      .prepare(trimmed)
+      .all() as Array<Record<string, unknown>>;
+    const truncated = rawRows.length > safeMax;
+    const rows = rawRows.slice(0, safeMax);
+    const columns = rows.length > 0 ? Object.keys(rows[0]!) : [];
+    return { columns, rows, truncated };
   }
 
   close(): void {

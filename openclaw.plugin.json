@@ -1,7 +1,7 @@
 {
   "id": "whatsapp-guard",
   "name": "WhatsApp Guard (Auto-Reply + Group Handler + Handover + Chat Store + Anti-Spam)",
-  "version": "1.1.0",
+  "version": "1.2.4",
   "description": "Channel WhatsApp OpenClaw berbasis Baileys dengan auto-reply, handler grup berbasis @tag, handover petugas otomatis, penyimpanan riwayat chat SQLite/JSONL, dan proteksi anti-ban.",
   "channels": {
     "whatsapp-guard": {
@@ -40,6 +40,17 @@
             "sqlitePath": { "type": "string", "default": "./data/chats.sqlite" },
             "enableJsonlMirror": { "type": "boolean", "default": false },
             "jsonlDir": { "type": "string", "default": "./data/chats" }
+          }
+        },
+        "webUi": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "host": { "type": "string", "default": "127.0.0.1" },
+            "port": { "type": "number", "default": 3456 },
+            "authToken": { "type": "string", "default": "" },
+            "authFilePath": { "type": "string", "default": "./data/web-auth.json" },
+            "configFilePath": { "type": "string", "default": "./config.local.json" }
           }
         },
         "handover": {
