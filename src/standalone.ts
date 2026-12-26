@@ -11,7 +11,10 @@ import { WhatsAppGuardClient } from "./whatsapp-client.js";
  * Reads optional `./config.local.json` if present, otherwise uses safe defaults.
  */
 async function main(): Promise<void> {
-  const localConfigPath = path.resolve(process.cwd(), "config.local.json");
+  const localConfigPath = path.resolve(
+    process.cwd(),
+    process.env.WA_GUARD_CONFIG_PATH || "config.local.json",
+  );
   let rawConfig: PartialAccountConfig = {};
 
   if (fs.existsSync(localConfigPath)) {

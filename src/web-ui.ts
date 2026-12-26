@@ -739,6 +739,104 @@ export function renderDashboardHtml(options: {
       flex-shrink: 0;
     }
 
+    /* VIEW 4: PERSONALITY AI EDITOR */
+    .persona-shell {
+      display: grid;
+      grid-template-columns: 236px 1fr;
+      height: 100%;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .persona-list {
+      border-right: 1px solid var(--line);
+      background: var(--subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .persona-dir {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      word-break: break-all;
+      background: var(--canvas);
+    }
+    .persona-item {
+      padding: 10px 12px;
+      border: 0;
+      border-bottom: 1px solid #f0eee8;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      border-radius: 0;
+    }
+    .persona-item:hover { background: var(--hover); }
+    .persona-item.active { background: var(--active); box-shadow: inset 3px 0 0 var(--wa); }
+    .persona-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+    .persona-name { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--ink); }
+    .persona-desc { font-size: 11px; color: var(--ink-3); line-height: 1.35; white-space: normal; }
+    .persona-badge {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #efede7;
+      color: var(--ink-3);
+    }
+    .persona-badge.exists { background: var(--wa-tint); color: var(--wa); }
+    .persona-editor-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      background: var(--canvas);
+    }
+    .persona-editor-bar {
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .persona-editor-wrap {
+      flex: 1;
+      min-height: 0;
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      background: var(--subtle);
+    }
+    .persona-textarea {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.65;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      background: var(--canvas);
+      color: var(--ink);
+      resize: none;
+    }
+
     /* VIEW 3: SETTINGS (Full-width, synced scroll-spy TOC) */
     .settings-shell {
       display: grid;
@@ -1068,6 +1166,12 @@ export function renderDashboardHtml(options: {
           <span class="nav-left">
             <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
             SQLite Data
+          </span>
+        </button>
+        <button class="nav-item" data-view="personality" onclick="switchView('personality')">
+          <span class="nav-left">
+            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            Personality AI
           </span>
         </button>
         <button class="nav-item" data-view="config" onclick="switchView('config')">
@@ -1469,11 +1573,40 @@ export function renderDashboardHtml(options: {
                 <div class="set-label">Path File SQLite</div>
                 <input id="cfg_cs_path" type="text" class="mono" />
               </div>
+              <div class="set-row">
+                <div><div class="set-label">Workspace Dir OpenClaw</div><div class="set-hint">Folder file SOUL.md / USER.md (kosong = ~/.openclaw/workspace)</div></div>
+                <input id="cfg_web_workspaceDir" type="text" class="mono" placeholder="/root/.openclaw/workspace" />
+              </div>
             </div>
 
             <div id="configRawWrap" class="settings-raw-wrap">
               <textarea id="rawConfigTextarea"></textarea>
             </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <!-- VIEW 4: PERSONALITY AI -->
+      <section id="view-personality" class="view">
+        <div class="persona-shell">
+          <div class="persona-list">
+            <div id="personaWorkspaceDir" class="persona-dir">Memuat workspace...</div>
+            <div id="personaFileList"></div>
+          </div>
+          <div class="persona-editor-pane">
+            <div class="persona-editor-bar">
+              <div style="min-width:0">
+                <div id="personaActiveName" class="mono" style="font-weight:700;font-size:13.5px">SOUL.md</div>
+                <div id="personaActiveDesc" class="muted">Kepribadian dan aturan perilaku AI agent</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center">
+                <span id="personaMetaInfo" class="muted mono" style="font-size:11px"></span>
+                <button onclick="openPersonalityFile(activePersonaFile, this)">Muat Ulang</button>
+                <button id="personaSaveBtn" class="wa" onclick="savePersonalityFile(this)">Simpan File</button>
+              </div>
+            </div>
+            <div class="persona-editor-wrap">
+              <textarea id="personaEditor" class="persona-textarea" placeholder="Tulis instruksi personality / SOP agent dalam format Markdown..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();savePersonalityFile(document.getElementById('personaSaveBtn'));}"></textarea>
             </div>
           </div>
         </div>
@@ -1493,6 +1626,8 @@ export function renderDashboardHtml(options: {
     let activeChatJid = '';
     let lastKnownTotalMessages = -1;
     let activeChatLastMsgKey = '';
+    let activePersonaFile = 'SOUL.md';
+    let personaFilesCache = [];
     let dbLimit = 50;
     let dbPageNum = 1;
     let dbNextCursor = null;
@@ -1763,6 +1898,7 @@ export function renderDashboardHtml(options: {
       document.querySelector('.nav-item[data-view="' + name + '"]').classList.add('active');
       if (name === 'ops') { refreshAll(); loadChatList(); }
       if (name === 'sqlite') { loadDbStats(); loadDbPage('reset'); }
+      if (name === 'personality') { loadPersonalityFiles(); }
       if (name === 'config') loadConfig();
     }
 
@@ -2266,6 +2402,7 @@ export function renderDashboardHtml(options: {
       document.getElementById('cfg_cs_enabled').checked = !!c.chatStore.enabled;
       document.getElementById('cfg_cs_path').value = c.chatStore.sqlitePath || '';
       document.getElementById('cfg_cs_jsonl').checked = !!c.chatStore.enableJsonlMirror;
+      document.getElementById('cfg_web_workspaceDir').value = (c.webUi && c.webUi.workspaceDir) || '';
 
       document.getElementById('cfg_ar_enabled').checked = !!c.autoReply.enabled;
       document.getElementById('cfg_ar_useAgent').checked = !!c.autoReply.useOpenClawAgent;
@@ -2368,6 +2505,9 @@ export function renderDashboardHtml(options: {
           sqlitePath: document.getElementById('cfg_cs_path').value.trim(),
           enableJsonlMirror: document.getElementById('cfg_cs_jsonl').checked,
         }),
+        webUi: Object.assign(base.webUi || {}, {
+          workspaceDir: document.getElementById('cfg_web_workspaceDir').value.trim(),
+        }),
         autoReply: Object.assign(base.autoReply || {}, {
           enabled: document.getElementById('cfg_ar_enabled').checked,
           useOpenClawAgent: document.getElementById('cfg_ar_useAgent').checked,
@@ -2408,6 +2548,69 @@ export function renderDashboardHtml(options: {
           showToast('Konfigurasi disimpan & diterapkan');
           await refreshAll();
         } catch (e) { showToast('Gagal menyimpan: ' + e.message, true); }
+      });
+    }
+
+    /* Personality AI Editor */
+    async function loadPersonalityFiles() {
+      try {
+        const res = await apiFetch('/api/workspace/files');
+        personaFilesCache = res.files || [];
+        document.getElementById('personaWorkspaceDir').textContent = res.workspaceDir;
+        renderPersonalityList();
+        await openPersonalityFile(activePersonaFile || 'SOUL.md');
+      } catch (e) {
+        showToast('Gagal memuat workspace: ' + e.message, true);
+      }
+    }
+
+    function renderPersonalityList() {
+      const wrap = document.getElementById('personaFileList');
+      wrap.innerHTML = personaFilesCache.map(f =>
+        '<button class="persona-item ' + (f.name === activePersonaFile ? 'active' : '') + '" onclick="openPersonalityFile(\\'' + escHtml(f.name) + '\\')">' +
+          '<div class="persona-item-top">' +
+            '<span class="persona-name">' + escHtml(f.name) + '</span>' +
+            '<span class="persona-badge ' + (f.exists ? 'exists' : '') + '">' + (f.exists ? fmtBytes(f.sizeBytes) : 'baru') + '</span>' +
+          '</div>' +
+          '<div class="persona-desc">' + escHtml(f.description) + '</div>' +
+        '</button>'
+      ).join('');
+    }
+
+    async function openPersonalityFile(name, btn) {
+      activePersonaFile = name;
+      renderPersonalityList();
+      return withBtnLoading(btn, async () => {
+        try {
+          const res = await apiFetch('/api/workspace/file?name=' + encodeURIComponent(name));
+          document.getElementById('personaActiveName').textContent = res.name;
+          document.getElementById('personaActiveDesc').textContent = res.description || '';
+          document.getElementById('personaMetaInfo').textContent = res.exists && res.updatedAt
+            ? 'Diubah ' + fmtTime(res.updatedAt)
+            : 'Belum ada (akan dibuat saat disimpan)';
+          document.getElementById('personaEditor').value = res.content || '';
+        } catch (e) {
+          showToast('Gagal membuka file: ' + e.message, true);
+        }
+      });
+    }
+
+    async function savePersonalityFile(btn) {
+      const content = document.getElementById('personaEditor').value;
+      return withBtnLoading(btn, async () => {
+        try {
+          const res = await apiFetch('/api/workspace/file', {
+            method: 'PUT',
+            body: JSON.stringify({ name: activePersonaFile, content }),
+          });
+          document.getElementById('personaMetaInfo').textContent = 'Tersimpan · ' + fmtTime(res.updatedAt);
+          showToast(res.message || (activePersonaFile + ' tersimpan'));
+          const filesRes = await apiFetch('/api/workspace/files');
+          personaFilesCache = filesRes.files || [];
+          renderPersonalityList();
+        } catch (e) {
+          showToast('Gagal menyimpan: ' + e.message, true);
+        }
       });
     }
 

@@ -70,6 +70,8 @@ export interface WebUiConfig {
   authFilePath: string;
   /** Path file JSON untuk menyimpan perubahan konfigurasi dari Web UI */
   configFilePath: string;
+  /** Path folder workspace OpenClaw untuk mengedit file personality (SOUL.md, USER.md, dll.) */
+  workspaceDir: string;
 }
 
 export interface AntiSpamConfig {

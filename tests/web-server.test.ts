@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { resolveAccountConfig } from "../src/config.js";
 import type { PartialAccountConfig } from "../src/types.js";
@@ -6,6 +9,9 @@ import { WebDashboardServer } from "../src/web-server.js";
 import { WhatsAppGuardClient } from "../src/whatsapp-client.js";
 
 describe("WebDashboardServer", () => {
+  const tmpWorkspace = fs.mkdtempSync(
+    path.join(os.tmpdir(), "wa-guard-ws-test-"),
+  );
   let config = resolveAccountConfig({
     enabled: false,
     stateFile: "",
@@ -21,6 +27,7 @@ describe("WebDashboardServer", () => {
       port: 0,
       authToken: "secret-test-token",
       authFilePath: ":memory:",
+      workspaceDir: tmpWorkspace,
     },
   });
 
@@ -86,6 +93,7 @@ describe("WebDashboardServer", () => {
   after(async () => {
     await server.stop();
     await client.stop();
+    fs.rmSync(tmpWorkspace, { recursive: true, force: true });
   });
 
   it("serves dashboard HTML at /", async () => {
@@ -349,5 +357,61 @@ describe("WebDashboardServer", () => {
       headers: { Authorization: `Bearer ${loginData.token}` },
     });
     assert.equal(afterLogout.status, 401);
+  });
+
+  it("lists, reads, and writes allowlisted OpenClaw personality files while blocking traversal", async () => {
+    const authWithRotated = {
+      Authorization: "Bearer rotated-new-token",
+      "Content-Type": "application/json",
+    };
+
+    const listRes = await fetch(`${baseUrl}/api/workspace/files`, {
+      headers: authWithRotated,
+    });
+    assert.equal(listRes.status, 200);
+    const listData = (await listRes.json()) as {
+      ok: boolean;
+      files: Array<{ name: string; exists: boolean }>;
+    };
+    assert.equal(listData.ok, true);
+    assert.ok(listData.files.some((f) => f.name === "SOUL.md"));
+
+    // Write SOUL.md
+    const saveRes = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: authWithRotated,
+      body: JSON.stringify({
+        name: "SOUL.md",
+        content: "# Soul\nRamah, ringkas, profesional.",
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    // Read SOUL.md back
+    const readRes = await fetch(`${baseUrl}/api/workspace/file?name=SOUL.md`, {
+      headers: authWithRotated,
+    });
+    assert.equal(readRes.status, 200);
+    const readData = (await readRes.json()) as {
+      ok: boolean;
+      exists: boolean;
+      content: string;
+    };
+    assert.equal(readData.exists, true);
+    assert.ok(readData.content.includes("Ramah, ringkas, profesional."));
+
+    // Path traversal or non-allowlisted file must be rejected
+    const badRead = await fetch(
+      `${baseUrl}/api/workspace/file?name=../openclaw.json`,
+      { headers: authWithRotated },
+    );
+    assert.equal(badRead.status, 400);
+
+    const badWrite = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: authWithRotated,
+      body: JSON.stringify({ name: "evil.js", content: "alert(1)" }),
+    });
+    assert.equal(badWrite.status, 400);
   });
 });

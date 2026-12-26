@@ -19,6 +19,7 @@
         "stateFile": { "type": "string", "default": "./data/handover-state.json" },
         "ignoreGroups": { "type": "boolean", "default": false },
         "ignoreStatus": { "type": "boolean", "default": true },
+        "allowSelfChat": { "type": "boolean", "default": false },
         "allowFrom": { "type": "array", "items": { "type": "string" }, "default": [] },
         "blockFrom": { "type": "array", "items": { "type": "string" }, "default": [] },
         "group": {
@@ -50,7 +51,21 @@
             "port": { "type": "number", "default": 3456 },
             "authToken": { "type": "string", "default": "" },
             "authFilePath": { "type": "string", "default": "./data/web-auth.json" },
-            "configFilePath": { "type": "string", "default": "./config.local.json" }
+            "configFilePath": { "type": "string", "default": "./config.local.json" },
+            "workspaceDir": { "type": "string", "default": "" }
+          }
+        },
+        "openclawGateway": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "url": { "type": "string", "default": "http://127.0.0.1:18789" },
+            "token": { "type": "string", "default": "" },
+            "agentId": { "type": "string", "default": "main" },
+            "model": { "type": "string", "default": "openclaw" },
+            "systemPrompt": { "type": "string", "default": "" },
+            "historyMessages": { "type": "number", "default": 10 },
+            "timeoutMs": { "type": "number", "default": 30000 }
           }
         },
         "handover": {
@@ -89,6 +104,7 @@
           "properties": {
             "enabled": { "type": "boolean", "default": true },
             "useOpenClawAgent": { "type": "boolean", "default": true },
+            "preferAgentOverRules": { "type": "boolean", "default": true },
             "fallbackMessage": {
               "type": "string",
               "default": "Halo! Pesan Anda sudah kami terima. Tim kami akan segera membantu Anda."

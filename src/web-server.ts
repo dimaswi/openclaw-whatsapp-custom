@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import QRCode from "qrcode";
 import { toWhatsAppJid } from "./config.js";
 import type {
@@ -23,7 +26,51 @@ export interface WebDashboardController {
 }
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+const MAX_PERSONALITY_FILE_BYTES = 128 * 1024; // 128 KB
 const SESSION_COOKIE_NAME = "wa_guard_session";
+
+interface PersonalityFileMeta {
+  name: string;
+  label: string;
+  description: string;
+}
+
+const ALLOWED_PERSONALITY_FILES: readonly PersonalityFileMeta[] = [
+  {
+    name: "SOUL.md",
+    label: "SOUL.md",
+    description: "Kepribadian, nada bicara, dan batasan perilaku AI agent.",
+  },
+  {
+    name: "IDENTITY.md",
+    label: "IDENTITY.md",
+    description: "Nama, peran, dan identitas dasar agent.",
+  },
+  {
+    name: "USER.md",
+    label: "USER.md",
+    description: "Profil bisnis/klinik, jadwal, dan info penting pengguna.",
+  },
+  {
+    name: "AGENTS.md",
+    label: "AGENTS.md",
+    description: "SOP operasional dan panduan kerja agent.",
+  },
+  {
+    name: "TOOLS.md",
+    label: "TOOLS.md",
+    description: "Catatan penggunaan tools dan integrasi.",
+  },
+  {
+    name: "MEMORY.md",
+    label: "MEMORY.md",
+    description: "Ringkasan memori jangka panjang agent.",
+  },
+];
+
+const ALLOWED_PERSONALITY_SET = new Set(
+  ALLOWED_PERSONALITY_FILES.map((f) => f.name),
+);
 
 function parseCookies(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -225,6 +272,44 @@ export class WebDashboardServer {
   private getEffectiveStaticToken(): string {
     const live = this.controller.getConfig()?.webUi?.authToken;
     return (live ?? this.webConfig.authToken ?? "").trim();
+  }
+
+  private resolveWorkspaceDir(): string {
+    const configured = (
+      this.controller.getConfig()?.webUi?.workspaceDir ??
+      this.webConfig.workspaceDir ??
+      ""
+    ).trim();
+    if (configured) {
+      return path.resolve(configured);
+    }
+    const defaultOpenClawWorkspace = path.join(
+      os.homedir(),
+      ".openclaw",
+      "workspace",
+    );
+    return defaultOpenClawWorkspace;
+  }
+
+  private resolvePersonalityFilePath(fileName: string): {
+    workspaceDir: string;
+    filePath: string;
+    meta: PersonalityFileMeta;
+  } | null {
+    const cleanName = fileName.trim();
+    if (
+      !ALLOWED_PERSONALITY_SET.has(cleanName) ||
+      path.basename(cleanName) !== cleanName
+    ) {
+      return null;
+    }
+    const workspaceDir = this.resolveWorkspaceDir();
+    const filePath = path.resolve(workspaceDir, cleanName);
+    if (!filePath.startsWith(workspaceDir + path.sep)) {
+      return null;
+    }
+    const meta = ALLOWED_PERSONALITY_FILES.find((f) => f.name === cleanName)!;
+    return { workspaceDir, filePath, meta };
   }
 
   private getAuthContext(
@@ -531,6 +616,119 @@ export class WebDashboardServer {
         bypassHandoverCheck: Boolean(body.bypassHandoverCheck),
       });
       sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    // OpenClaw Workspace Personality Files (strict allowlist only)
+    if (method === "GET" && pathname === "/api/workspace/files") {
+      const workspaceDir = this.resolveWorkspaceDir();
+      const dirExists = fs.existsSync(workspaceDir);
+      const files = ALLOWED_PERSONALITY_FILES.map((meta) => {
+        const filePath = path.resolve(workspaceDir, meta.name);
+        let exists = false;
+        let sizeBytes = 0;
+        let updatedAt: number | null = null;
+        if (dirExists && fs.existsSync(filePath)) {
+          try {
+            const st = fs.statSync(filePath);
+            if (st.isFile()) {
+              exists = true;
+              sizeBytes = st.size;
+              updatedAt = st.mtimeMs;
+            }
+          } catch {
+            // ignore stat error
+          }
+        }
+        return {
+          ...meta,
+          exists,
+          sizeBytes,
+          updatedAt,
+        };
+      });
+      sendJson(res, 200, {
+        ok: true,
+        workspaceDir,
+        dirExists,
+        files,
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/workspace/file") {
+      const name = url.searchParams.get("name") ?? "";
+      const resolved = this.resolvePersonalityFilePath(name);
+      if (!resolved) {
+        sendJson(res, 400, {
+          ok: false,
+          error:
+            "Nama file tidak diizinkan. Hanya file personality OpenClaw (SOUL.md, IDENTITY.md, USER.md, AGENTS.md, TOOLS.md, MEMORY.md).",
+        });
+        return;
+      }
+
+      let exists = false;
+      let content = "";
+      let updatedAt: number | null = null;
+      if (fs.existsSync(resolved.filePath)) {
+        const st = fs.statSync(resolved.filePath);
+        if (st.isFile()) {
+          exists = true;
+          updatedAt = st.mtimeMs;
+          content = fs
+            .readFileSync(resolved.filePath, "utf-8")
+            .slice(0, MAX_PERSONALITY_FILE_BYTES);
+        }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        workspaceDir: resolved.workspaceDir,
+        name: resolved.meta.name,
+        description: resolved.meta.description,
+        exists,
+        updatedAt,
+        content,
+      });
+      return;
+    }
+
+    if (method === "PUT" && pathname === "/api/workspace/file") {
+      const body = await readJsonBody(req);
+      const name = String(body.name ?? "");
+      const content = String(body.content ?? "");
+      const resolved = this.resolvePersonalityFilePath(name);
+      if (!resolved) {
+        sendJson(res, 400, {
+          ok: false,
+          error:
+            "Nama file tidak diizinkan. Hanya file personality OpenClaw yang dapat diubah.",
+        });
+        return;
+      }
+      const byteLength = Buffer.byteLength(content, "utf-8");
+      if (byteLength > MAX_PERSONALITY_FILE_BYTES) {
+        sendJson(res, 400, {
+          ok: false,
+          error: "Ukuran file melebihi batas maksimal 128 KB.",
+        });
+        return;
+      }
+
+      fs.mkdirSync(resolved.workspaceDir, { recursive: true });
+      const tmpPath = `${resolved.filePath}.tmp`;
+      fs.writeFileSync(tmpPath, content, "utf-8");
+      fs.renameSync(tmpPath, resolved.filePath);
+      const st = fs.statSync(resolved.filePath);
+
+      sendJson(res, 200, {
+        ok: true,
+        name: resolved.meta.name,
+        workspaceDir: resolved.workspaceDir,
+        sizeBytes: st.size,
+        updatedAt: st.mtimeMs,
+        message: `${resolved.meta.name} berhasil disimpan.`,
+      });
       return;
     }
 

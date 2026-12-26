@@ -31,6 +31,7 @@ export const DEFAULT_ACCOUNT_CONFIG: WhatsAppGuardAccountConfig = {
     authToken: "",
     authFilePath: "./data/web-auth.json",
     configFilePath: "./config.local.json",
+    workspaceDir: "",
   },
   openclawGateway: {
     enabled: false,
@@ -143,6 +144,10 @@ export function resolveAccountConfig(
       configFilePath:
         input.webUi?.configFilePath ||
         DEFAULT_ACCOUNT_CONFIG.webUi.configFilePath,
+      workspaceDir:
+        input.webUi?.workspaceDir ||
+        process.env.OPENCLAW_WORKSPACE_DIR ||
+        DEFAULT_ACCOUNT_CONFIG.webUi.workspaceDir,
     },
     openclawGateway: {
       ...DEFAULT_ACCOUNT_CONFIG.openclawGateway,
