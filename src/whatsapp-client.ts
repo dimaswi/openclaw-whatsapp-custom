@@ -434,7 +434,23 @@ export class WhatsAppGuardClient {
     };
   }
 
-  getRecentLogs(limit = 100): ActivityLogEntry[] {
+  getRecentLogs(
+    limit = 100,
+    options?: { level?: string; search?: string; beforeId?: number },
+  ): ActivityLogEntry[] {
+    if (this.config.chatStore.enabled) {
+      try {
+        return this.chatStore.getActivityLogs({
+          accountId: this.accountId,
+          level: options?.level,
+          search: options?.search,
+          beforeId: options?.beforeId,
+          limit,
+        });
+      } catch {
+        // Fallback to in-memory ring buffer if SQLite is closed
+      }
+    }
     const safeLimit = Math.min(Math.max(limit, 1), this.maxRecentLogs);
     return this.recentLogs.slice(-safeLimit).reverse();
   }
@@ -444,16 +460,30 @@ export class WhatsAppGuardClient {
     message: string,
     meta?: Record<string, unknown>,
   ): void {
+    const now = Date.now();
     this.logSeq += 1;
     this.recentLogs.push({
       id: this.logSeq,
-      timestamp: Date.now(),
+      timestamp: now,
       level,
       message,
       meta,
     });
     if (this.recentLogs.length > this.maxRecentLogs) {
       this.recentLogs.shift();
+    }
+    if (this.chatStore) {
+      try {
+        this.chatStore.saveActivityLog({
+          accountId: this.accountId,
+          level,
+          message,
+          meta,
+          timestamp: now,
+        });
+      } catch {
+        // Never break message pipeline on log persistence error
+      }
     }
   }
 

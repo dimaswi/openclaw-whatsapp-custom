@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
+  ActivityLogEntry,
   ChatHistoryFilter,
   ChatMessageRecord,
   ChatStoreConfig,
@@ -54,6 +55,7 @@ interface RawMessageRow {
 
 const MAX_STORED_TEXT_CHARS = 8_000;
 const MAX_STORED_MESSAGES_PER_ACCOUNT = 100_000;
+const MAX_STORED_LOGS_PER_ACCOUNT = 20_000;
 
 function sanitizeFilename(jid: string): string {
   return jid.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -79,6 +81,7 @@ export class ChatStore {
   private readonly defaultAccountId?: string;
   private db: DatabaseSync | null = null;
   private writesSincePrune = 0;
+  private logWritesSincePrune = 0;
 
   constructor(config: ChatStoreConfig, defaultAccountId?: string) {
     this.config = config;
@@ -125,6 +128,18 @@ export class ChatStore {
         ON chat_messages (direction, id DESC);
       CREATE INDEX IF NOT EXISTS idx_chat_messages_created_id
         ON chat_messages (created_at DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS activity_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id TEXT NOT NULL,
+        level TEXT NOT NULL,
+        message TEXT NOT NULL,
+        meta TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_logs_account_id
+        ON activity_logs (account_id, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_activity_logs_level_id
+        ON activity_logs (account_id, level, id DESC);
     `);
 
     // Migrate pre-existing SQLite databases that lack `agent_eligible`
@@ -208,6 +223,133 @@ export class ChatStore {
     }
 
     return insertedId;
+  }
+
+  saveActivityLog(entry: {
+    accountId?: string;
+    level: ActivityLogEntry["level"];
+    message: string;
+    meta?: Record<string, unknown>;
+    timestamp?: number;
+  }): number | null {
+    if (!this.config.enabled || !this.db) return null;
+
+    const accountId = entry.accountId || this.defaultAccountId || "default";
+    const boundedMsg =
+      entry.message.length > 2_000
+        ? entry.message.slice(0, 2_000)
+        : entry.message;
+    let metaJson: string | null = null;
+    if (entry.meta !== undefined) {
+      try {
+        const raw = JSON.stringify(entry.meta);
+        metaJson = raw.length > 4_000 ? raw.slice(0, 4_000) : raw;
+      } catch {
+        metaJson = null;
+      }
+    }
+
+    const result = this.db
+      .prepare(
+        `INSERT INTO activity_logs (account_id, level, message, meta, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        accountId,
+        entry.level,
+        boundedMsg,
+        metaJson,
+        entry.timestamp ?? Date.now(),
+      );
+
+    this.logWritesSincePrune += 1;
+    if (this.logWritesSincePrune >= 250) {
+      this.logWritesSincePrune = 0;
+      try {
+        this.db
+          .prepare(
+            `DELETE FROM activity_logs
+             WHERE account_id = ?
+               AND id NOT IN (
+                 SELECT id FROM activity_logs
+                 WHERE account_id = ?
+                 ORDER BY id DESC
+                 LIMIT ?
+               )`,
+          )
+          .run(accountId, accountId, MAX_STORED_LOGS_PER_ACCOUNT);
+      } catch {
+        // Best-effort log pruning
+      }
+    }
+
+    return Number(result.lastInsertRowid);
+  }
+
+  getActivityLogs(filter?: {
+    accountId?: string;
+    level?: string;
+    search?: string;
+    beforeId?: number;
+    limit?: number;
+  }): ActivityLogEntry[] {
+    if (!this.config.enabled || !this.db) return [];
+
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    const effectiveAccountId = filter?.accountId ?? this.defaultAccountId;
+    if (effectiveAccountId) {
+      clauses.push("account_id = ?");
+      params.push(effectiveAccountId);
+    }
+    if (filter?.level) {
+      clauses.push("level = ?");
+      params.push(filter.level);
+    }
+    if (filter?.search) {
+      clauses.push("(message LIKE ? OR meta LIKE ?)");
+      params.push(`%${filter.search}%`, `%${filter.search}%`);
+    }
+    if (typeof filter?.beforeId === "number") {
+      clauses.push("id < ?");
+      params.push(filter.beforeId);
+    }
+
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const safeLimit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
+    const rows = this.db
+      .prepare(
+        `SELECT id, level, message, meta, created_at
+         FROM activity_logs
+         ${where}
+         ORDER BY id DESC
+         LIMIT ?`,
+      )
+      .all(...params, safeLimit) as Array<{
+      id: number;
+      level: ActivityLogEntry["level"];
+      message: string;
+      meta: string | null;
+      created_at: number;
+    }>;
+
+    return rows.map((r) => {
+      let parsedMeta: Record<string, unknown> | undefined;
+      if (r.meta) {
+        try {
+          parsedMeta = JSON.parse(r.meta) as Record<string, unknown>;
+        } catch {
+          parsedMeta = undefined;
+        }
+      }
+      return {
+        id: r.id,
+        timestamp: r.created_at,
+        level: r.level,
+        message: r.message,
+        meta: parsedMeta,
+      };
+    });
   }
 
   private pruneOldMessages(accountId: string): void {
@@ -649,7 +791,9 @@ export class ChatStore {
       | "recent_messages"
       | "top_chats"
       | "handover_triggers"
-      | "direction_summary",
+      | "direction_summary"
+      | "recent_logs"
+      | "error_logs",
     accountId?: string,
     limit = 50,
   ): { columns: string[]; rows: Record<string, unknown>[]; truncated: boolean } {
@@ -707,9 +851,31 @@ export class ChatStore {
           )
           .all(effectiveAccountId) as Array<Record<string, unknown>>;
         break;
+      case "recent_logs":
+        rows = this.db
+          .prepare(
+            `SELECT id, datetime(created_at/1000, 'unixepoch', 'localtime') AS waktu, level, substr(message, 1, 200) AS message, substr(COALESCE(meta, ''), 1, 160) AS meta
+             FROM activity_logs
+             WHERE account_id = ?
+             ORDER BY id DESC
+             LIMIT ?`,
+          )
+          .all(effectiveAccountId, safeLimit) as Array<Record<string, unknown>>;
+        break;
+      case "error_logs":
+        rows = this.db
+          .prepare(
+            `SELECT id, datetime(created_at/1000, 'unixepoch', 'localtime') AS waktu, level, substr(message, 1, 200) AS message, substr(COALESCE(meta, ''), 1, 160) AS meta
+             FROM activity_logs
+             WHERE account_id = ? AND level IN ('warn', 'error')
+             ORDER BY id DESC
+             LIMIT ?`,
+          )
+          .all(effectiveAccountId, safeLimit) as Array<Record<string, unknown>>;
+        break;
       default:
         throw new Error(
-          "Preset tidak dikenali. Gunakan: recent_messages, top_chats, handover_triggers, atau direction_summary.",
+          "Preset tidak dikenali. Gunakan: recent_messages, top_chats, handover_triggers, direction_summary, recent_logs, atau error_logs.",
         );
     }
 

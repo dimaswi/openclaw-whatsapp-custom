@@ -54,6 +54,12 @@ export function renderDashboardHtml(options: {
       height: 100vh;
       width: 100vw;
     }
+    .app.rail-hidden {
+      grid-template-columns: 1fr;
+    }
+    .app.rail-hidden .rail {
+      display: none;
+    }
 
     /* Left Rail */
     .rail {
@@ -726,9 +732,27 @@ export function renderDashboardHtml(options: {
       padding: 10px 14px;
       overflow: auto;
     }
+    .db-table-tabs {
+      display: inline-flex;
+      border: 1px solid var(--line-strong);
+      border-radius: 5px;
+      overflow: hidden;
+      background: var(--canvas);
+    }
+    .db-table-tab {
+      border: 0;
+      border-radius: 0;
+      padding: 5px 11px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      background: transparent;
+    }
+    .db-table-tab:hover { background: var(--hover); }
+    .db-table-tab.active { background: var(--ink); color: #fff; }
     .db-footer {
-      height: 36px;
-      padding: 0 16px;
+      height: 50px;
+      padding: 0 18px 8px;
       border-top: 1px solid var(--line);
       background: var(--canvas);
       display: flex;
@@ -1144,7 +1168,7 @@ export function renderDashboardHtml(options: {
     </div>
   </div>
 
-  <div class="app">
+  <div id="appShell" class="app rail-hidden">
     <aside class="rail">
       <div class="rail-brand">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1191,6 +1215,9 @@ export function renderDashboardHtml(options: {
     <!-- Single compact command bar (no redundant KPI cards) -->
     <header class="cmdbar">
       <div class="cmd-left">
+        <button id="toggleRailBtn" class="ghost" style="padding:4px 6px" onclick="toggleLeftRail()" title="Sembunyikan / tampilkan sidebar kiri">
+          <svg style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
         <span id="statusDot" class="status-dot"></span>
         <span id="cmdStatus" class="cmd-status">Memuat...</span>
         <span id="cmdPhone" class="cmd-phone"></span>
@@ -1295,15 +1322,25 @@ export function renderDashboardHtml(options: {
       <!-- VIEW 2: SQLITE STUDIO -->
       <section id="view-sqlite" class="view">
         <div class="db-toolbar">
+          <div class="db-table-tabs">
+            <button id="tabTableMessages" class="db-table-tab active" onclick="switchDbTable('chat_messages')">chat_messages</button>
+            <button id="tabTableLogs" class="db-table-tab" onclick="switchDbTable('activity_logs')">activity_logs</button>
+          </div>
           <input id="dbFilterSearch" placeholder="Cari isi pesan..." oninput="scheduleDbFilter()" onkeydown="if(event.key==='Enter') loadDbPage('reset')" />
-          <input id="dbFilterPhone" placeholder="Filter nomor..." style="width:150px" oninput="scheduleDbFilter()" onkeydown="if(event.key==='Enter') loadDbPage('reset')" />
+          <input id="dbFilterPhone" placeholder="Filter nomor..." style="width:140px" oninput="scheduleDbFilter()" onkeydown="if(event.key==='Enter') loadDbPage('reset')" />
           <select id="dbFilterDir" onchange="loadDbPage('reset')">
             <option value="">Semua arah</option>
             <option value="inbound">inbound</option>
             <option value="outbound_bot">outbound_bot</option>
             <option value="outbound_staff">outbound_staff</option>
           </select>
-          <select id="dbPageSize" style="width:108px" onchange="changeDbLimit()">
+          <select id="dbFilterLevel" style="width:130px;display:none" onchange="loadDbPage('reset')">
+            <option value="">Semua level</option>
+            <option value="info">info</option>
+            <option value="warn">warn</option>
+            <option value="error">error</option>
+          </select>
+          <select id="dbPageSize" style="width:104px" onchange="changeDbLimit()">
             <option value="25">25 / hal</option>
             <option value="50" selected>50 / hal</option>
             <option value="100">100 / hal</option>
@@ -1312,8 +1349,8 @@ export function renderDashboardHtml(options: {
           <button onclick="resetDbFilters()">Reset</button>
           <span class="db-spacer"></span>
           <button onclick="toggleSqlDrawer()">Ringkasan</button>
-          <button onclick="downloadExport('csv')">Export CSV</button>
-          <button onclick="downloadExport('json')">Export JSON</button>
+          <button id="btnExportCsv" onclick="downloadExport('csv')">Export CSV</button>
+          <button id="btnExportJson" onclick="downloadExport('json')">Export JSON</button>
         </div>
 
         <div class="db-meta-strip">
@@ -1324,13 +1361,13 @@ export function renderDashboardHtml(options: {
         <div class="db-grid-wrap" id="dbGridWrap">
           <div class="db-table-frame">
             <table class="grid">
-              <thead>
+              <thead id="dbTableHead">
                 <tr>
                   <th class="num" style="width:68px">id</th>
                   <th style="width:142px">created_at</th>
                   <th style="width:205px">chat_jid</th>
-                  <th style="width:124px">direction</th>
-                  <th style="width:142px">sender</th>
+                  <th style="width:136px">direction</th>
+                  <th style="width:140px">sender</th>
                   <th>text (klik baris untuk detail)</th>
                 </tr>
               </thead>
@@ -1360,7 +1397,9 @@ export function renderDashboardHtml(options: {
           <div class="db-sql-head">
             <span class="pane-title">Ringkasan &amp; Inspeksi Cepat</span>
             <div style="display:flex;gap:6px;align-items:center">
-              <select id="sqlPresetSelect" style="width:210px">
+              <select id="sqlPresetSelect" style="width:225px">
+                <option value="recent_logs">Log Aktivitas Plugin (activity_logs)</option>
+                <option value="error_logs">Log Error &amp; Warning Plugin</option>
                 <option value="top_chats">Chat Teraktif (Top Chats)</option>
                 <option value="direction_summary">Ringkasan Arah Pesan</option>
                 <option value="handover_triggers">Riwayat Trigger Handover</option>
@@ -1628,10 +1667,12 @@ export function renderDashboardHtml(options: {
     let activeChatLastMsgKey = '';
     let activePersonaFile = 'SOUL.md';
     let personaFilesCache = [];
+    let dbActiveTable = 'chat_messages';
     let dbLimit = 50;
     let dbPageNum = 1;
     let dbNextCursor = null;
     let dbPrevCursor = null;
+    let dbCursorStack = [];
     let dbRowsCache = [];
     let selectedRow = null;
     let dbAbortCtrl = null;
@@ -2076,6 +2117,20 @@ export function renderDashboardHtml(options: {
       }
     }
 
+    function applyLeftRailState(hidden) {
+      const shell = document.getElementById('appShell');
+      if (!shell) return;
+      shell.classList.toggle('rail-hidden', hidden);
+    }
+
+    function toggleLeftRail() {
+      const shell = document.getElementById('appShell');
+      if (!shell) return;
+      const nextHidden = !shell.classList.contains('rail-hidden');
+      localStorage.setItem('wa_guard_rail_hidden', nextHidden ? '1' : '0');
+      applyLeftRailState(nextHidden);
+    }
+
     function applyOpsSideState(hidden) {
       const split = document.getElementById('opsSplit');
       const label = document.getElementById('toggleSideLabel');
@@ -2191,6 +2246,27 @@ export function renderDashboardHtml(options: {
       } catch (e) { console.error(e); }
     }
 
+    function switchDbTable(tableName) {
+      dbActiveTable = tableName;
+      dbCursorStack = [];
+      closeRowInspector();
+      const isLogs = tableName === 'activity_logs';
+      document.getElementById('tabTableMessages').classList.toggle('active', !isLogs);
+      document.getElementById('tabTableLogs').classList.toggle('active', isLogs);
+      document.getElementById('dbFilterPhone').style.display = isLogs ? 'none' : '';
+      document.getElementById('dbFilterDir').style.display = isLogs ? 'none' : '';
+      document.getElementById('dbFilterLevel').style.display = isLogs ? '' : 'none';
+      document.getElementById('btnExportCsv').style.display = isLogs ? 'none' : '';
+      document.getElementById('btnExportJson').style.display = isLogs ? 'none' : '';
+      document.getElementById('dbFilterSearch').placeholder = isLogs ? 'Cari log aktivitas...' : 'Cari isi pesan...';
+
+      document.getElementById('dbTableHead').innerHTML = isLogs
+        ? '<tr><th class="num" style="width:68px">id</th><th style="width:142px">created_at</th><th style="width:96px">level</th><th>message (klik baris untuk detail)</th><th style="width:260px">meta</th></tr>'
+        : '<tr><th class="num" style="width:68px">id</th><th style="width:142px">created_at</th><th style="width:205px">chat_jid</th><th style="width:136px">direction</th><th style="width:140px">sender</th><th>text (klik baris untuk detail)</th></tr>';
+
+      loadDbPage('reset');
+    }
+
     function scheduleDbFilter() {
       clearTimeout(dbFilterTimer);
       dbFilterTimer = setTimeout(() => loadDbPage('reset'), 260);
@@ -2205,6 +2281,7 @@ export function renderDashboardHtml(options: {
       document.getElementById('dbFilterSearch').value = '';
       document.getElementById('dbFilterPhone').value = '';
       document.getElementById('dbFilterDir').value = '';
+      document.getElementById('dbFilterLevel').value = '';
       loadDbPage('reset');
     }
 
@@ -2212,8 +2289,64 @@ export function renderDashboardHtml(options: {
       if (dbAbortCtrl) dbAbortCtrl.abort();
       dbAbortCtrl = new AbortController();
 
-      const params = new URLSearchParams({ limit: String(dbLimit), skipCount: '1' });
       const search = document.getElementById('dbFilterSearch').value.trim();
+
+      if (dbActiveTable === 'activity_logs') {
+        const params = new URLSearchParams({ limit: String(dbLimit) });
+        const level = document.getElementById('dbFilterLevel').value;
+        if (search) params.set('search', search);
+        if (level) params.set('level', level);
+
+        if (mode === 'reset') {
+          dbCursorStack = [];
+          dbPageNum = 1;
+        } else if (mode === 'next' && dbNextCursor != null) {
+          dbCursorStack.push(dbNextCursor);
+          dbPageNum += 1;
+        } else if (mode === 'prev' && dbCursorStack.length > 0) {
+          dbCursorStack.pop();
+          dbPageNum = Math.max(1, dbPageNum - 1);
+        }
+        const currentBeforeId = dbCursorStack.length > 0 ? dbCursorStack[dbCursorStack.length - 1] : null;
+        if (currentBeforeId != null) params.set('beforeId', String(currentBeforeId));
+
+        try {
+          const res = await apiFetch('/api/logs?' + params.toString(), { signal: dbAbortCtrl.signal });
+          dbRowsCache = res.logs || [];
+          dbNextCursor = res.nextCursor ?? null;
+          const tbody = document.getElementById('dbTableBody');
+          if (!dbRowsCache.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="muted">Belum ada log aktivitas yang cocok.</td></tr>';
+          } else {
+            tbody.innerHTML = dbRowsCache.map((l, idx) => {
+              const metaStr = l.meta ? JSON.stringify(l.meta) : '';
+              const isSel = selectedRow && selectedRow.id === l.id;
+              const pillCls = l.level === 'error' ? 'dir-outbound_staff' : l.level === 'warn' ? 'dir-outbound_bot' : 'dir-inbound';
+              return '<tr data-idx="' + idx + '"' + (isSel ? ' class="selected"' : '') + '>' +
+                '<td class="mono num">' + l.id + '</td>' +
+                '<td class="mono">' + escHtml(fmtTime(l.timestamp)) + '</td>' +
+                '<td><span class="dir-pill ' + pillCls + '" style="' + (l.level === 'error' ? 'background:var(--danger-tint);color:var(--danger)' : l.level === 'warn' ? 'background:var(--warn-tint);color:var(--warn-ink)' : '') + '">' + escHtml(l.level) + '</span></td>' +
+                '<td title="' + escHtml(l.message) + '">' + escHtml(l.message) + '</td>' +
+                '<td class="mono" title="' + escHtml(metaStr) + '">' + (metaStr ? escHtml(metaStr) : '<span class="cell-empty">&mdash;</span>') + '</td>' +
+                '</tr>';
+            }).join('');
+          }
+          const wrap = document.getElementById('dbGridWrap');
+          if (wrap) wrap.scrollTop = 0;
+          const qms = typeof res.queryMs === 'number' ? res.queryMs.toFixed(2) + ' ms' : '';
+          document.getElementById('dbPageInfo').textContent =
+            'activity_logs · Hal ' + dbPageNum + ' · ' + dbRowsCache.length + ' baris' + (qms ? ' · ' + qms : '');
+          document.getElementById('dbFirstBtn').disabled = dbPageNum <= 1;
+          document.getElementById('dbPrevBtn').disabled = dbPageNum <= 1;
+          document.getElementById('dbNextBtn').disabled = !res.hasNext;
+        } catch (e) {
+          if (e.name === 'AbortError') return;
+          showToast('Gagal memuat activity_logs: ' + e.message, true);
+        }
+        return;
+      }
+
+      const params = new URLSearchParams({ limit: String(dbLimit), skipCount: '1' });
       const phone = document.getElementById('dbFilterPhone').value.trim();
       const dir = document.getElementById('dbFilterDir').value;
       if (search) params.set('search', search);
@@ -2259,7 +2392,7 @@ export function renderDashboardHtml(options: {
 
         const qms = typeof res.queryMs === 'number' ? res.queryMs.toFixed(2) + ' ms' : '';
         document.getElementById('dbPageInfo').textContent =
-          'Hal ' + dbPageNum + ' · ' + dbRowsCache.length + ' baris' + (qms ? ' · ' + qms : '');
+          'chat_messages · Hal ' + dbPageNum + ' · ' + dbRowsCache.length + ' baris' + (qms ? ' · ' + qms : '');
         document.getElementById('dbFirstBtn').disabled = dbPageNum <= 1;
         document.getElementById('dbPrevBtn').disabled = !res.hasPrev || dbPageNum <= 1;
         document.getElementById('dbNextBtn').disabled = !res.hasNext;
@@ -2278,6 +2411,17 @@ export function renderDashboardHtml(options: {
       selectedRow = row;
       document.querySelectorAll('#dbTableBody tr.selected').forEach(el => el.classList.remove('selected'));
       tr.classList.add('selected');
+
+      if (dbActiveTable === 'activity_logs') {
+        document.getElementById('rowInspectorTitle').textContent = 'Log #' + row.id + ' · ' + row.level;
+        document.getElementById('rowInspectorMeta').innerHTML =
+          '<span class="k">Waktu</span><span class="mono">' + escHtml(new Date(row.timestamp).toLocaleString('id-ID')) + '</span>' +
+          '<span class="k">Level</span><span class="mono">' + escHtml(row.level) + '</span>';
+        document.getElementById('rowInspectorText').textContent =
+          (row.message || '') + (row.meta ? '\\n\\n' + JSON.stringify(row.meta, null, 2) : '');
+        document.getElementById('rowInspector').classList.add('open');
+        return;
+      }
 
       document.getElementById('rowInspectorTitle').textContent = 'Row #' + row.id + ' · ' + row.direction;
       document.getElementById('rowInspectorMeta').innerHTML =
@@ -2618,6 +2762,7 @@ export function renderDashboardHtml(options: {
       if (window.location.hash) {
         history.replaceState(null, '', window.location.pathname + window.location.search);
       }
+      applyLeftRailState(localStorage.getItem('wa_guard_rail_hidden') !== '0');
       applyOpsSideState(localStorage.getItem('wa_guard_side_hidden') === '1');
       await Promise.all([refreshAll(), loadChatList()]);
       if (!window.__pollTimer) {

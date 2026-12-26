@@ -548,12 +548,30 @@ export class WebDashboardServer {
       return;
     }
 
-    // Live logs
+    // Live & persisted SQLite activity logs (supports keyset pagination)
     if (method === "GET" && pathname === "/api/logs") {
-      const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
+      const t0 = performance.now();
+      const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 100) || 100, 1), 200);
+      const level = url.searchParams.get("level")?.trim() || undefined;
+      const search = url.searchParams.get("search")?.trim() || undefined;
+      const beforeIdRaw = url.searchParams.get("beforeId");
+      const beforeId = beforeIdRaw ? Number(beforeIdRaw) : undefined;
+      const fetched = client.getRecentLogs(limit + 1, {
+        level,
+        search,
+        beforeId: Number.isFinite(beforeId) ? beforeId : undefined,
+      });
+      const hasNext = fetched.length > limit;
+      const logs = hasNext ? fetched.slice(0, limit) : fetched;
+      const nextCursor = hasNext ? (logs[logs.length - 1]?.id ?? null) : null;
+      const queryMs = Math.round((performance.now() - t0) * 100) / 100;
       sendJson(res, 200, {
         ok: true,
-        logs: client.getRecentLogs(limit),
+        logs,
+        hasNext,
+        hasPrev: Boolean(beforeId),
+        nextCursor,
+        queryMs,
       });
       return;
     }
@@ -828,7 +846,9 @@ export class WebDashboardServer {
         | "recent_messages"
         | "top_chats"
         | "handover_triggers"
-        | "direction_summary";
+        | "direction_summary"
+        | "recent_logs"
+        | "error_logs";
       const limit = typeof body.limit === "number" ? body.limit : 50;
       try {
         const result = client.chatStore.runInspectionPreset(

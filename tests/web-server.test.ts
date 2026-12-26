@@ -96,12 +96,15 @@ describe("WebDashboardServer", () => {
     fs.rmSync(tmpWorkspace, { recursive: true, force: true });
   });
 
-  it("serves dashboard HTML at /", async () => {
+  it("serves dashboard HTML at / with valid inline JS syntax", async () => {
     const res = await fetch(`${baseUrl}/`);
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes("whatsapp-guard"));
     assert.ok(html.includes("SQLite Data"));
+    const script = html.split("<script>")[1]?.split("</script>")[0] ?? "";
+    assert.ok(script.length > 100);
+    assert.doesNotThrow(() => new Function(script));
   });
 
   it("enforces authToken on /api/* endpoints", async () => {
@@ -413,5 +416,49 @@ describe("WebDashboardServer", () => {
       body: JSON.stringify({ name: "evil.js", content: "alert(1)" }),
     });
     assert.equal(badWrite.status, 400);
+  });
+
+  it("persists plugin activity logs to SQLite and supports filtering via /api/logs", async () => {
+    const authWithRotated = {
+      Authorization: "Bearer rotated-new-token",
+      "Content-Type": "application/json",
+    };
+
+    client.chatStore.saveActivityLog({
+      accountId: "test",
+      level: "warn",
+      message: "Kuota outbound penuh untuk uji log",
+      meta: { reason: "contact_hourly_limit" },
+    });
+
+    const logsRes = await fetch(
+      `${baseUrl}/api/logs?level=warn&search=outbound`,
+      { headers: authWithRotated },
+    );
+    assert.equal(logsRes.status, 200);
+    const logsData = (await logsRes.json()) as {
+      ok: boolean;
+      logs: Array<{ level: string; message: string }>;
+    };
+    assert.equal(logsData.ok, true);
+    assert.ok(logsData.logs.length >= 1);
+    assert.equal(logsData.logs[0]?.level, "warn");
+    assert.ok(logsData.logs[0]?.message.includes("Kuota outbound penuh"));
+
+    // Preset recent_logs returns persisted activity_logs rows
+    const presetRes = await fetch(`${baseUrl}/api/db/query`, {
+      method: "POST",
+      headers: authWithRotated,
+      body: JSON.stringify({ preset: "recent_logs", limit: 10 }),
+    });
+    assert.equal(presetRes.status, 200);
+    const presetData = (await presetRes.json()) as {
+      ok: boolean;
+      rows: Array<{ message: string }>;
+    };
+    assert.equal(presetData.ok, true);
+    assert.ok(
+      presetData.rows.some((r) => r.message.includes("Kuota outbound penuh")),
+    );
   });
 });
