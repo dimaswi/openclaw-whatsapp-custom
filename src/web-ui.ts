@@ -790,6 +790,24 @@ export function renderDashboardHtml(options: {
       min-height: 0;
       overflow-y: auto;
     }
+    .persona-scope-bar {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--canvas);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .persona-scope-btn {
+      justify-content: center;
+      font-size: 11.5px;
+      padding: 5px 8px;
+    }
+    .persona-scope-btn.active {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #fff;
+    }
     .persona-dir {
       padding: 10px 12px;
       border-bottom: 1px solid var(--line);
@@ -1631,8 +1649,11 @@ export function renderDashboardHtml(options: {
                 <input id="cfg_cs_path" type="text" class="mono" />
               </div>
               <div class="set-row">
-                <div><div class="set-label">Workspace Dir OpenClaw</div><div class="set-hint">Folder file SOUL.md / USER.md (kosong = ~/.openclaw/workspace)</div></div>
-                <input id="cfg_web_workspaceDir" type="text" class="mono" placeholder="/root/.openclaw/workspace" />
+                <div><div class="set-label">Workspace Dir CS &amp; Admin</div><div class="set-hint">Kiri: CS (/root/.openclaw/workspace-cs), Kanan: Admin/main (kosong = ~/.openclaw/workspace)</div></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <input id="cfg_web_workspaceDir" type="text" class="mono" placeholder="/root/.openclaw/workspace-cs" />
+                  <input id="cfg_web_adminWorkspaceDir" type="text" class="mono" placeholder="/root/.openclaw/workspace" />
+                </div>
               </div>
             </div>
 
@@ -1647,6 +1668,10 @@ export function renderDashboardHtml(options: {
       <section id="view-personality" class="view">
         <div class="persona-shell">
           <div class="persona-list">
+            <div class="persona-scope-bar">
+              <button id="personaScopeCs" class="persona-scope-btn active" onclick="switchPersonaScope('cs')">CS Agent</button>
+              <button id="personaScopeAdmin" class="persona-scope-btn" onclick="switchPersonaScope('admin')">Admin (main)</button>
+            </div>
             <div id="personaWorkspaceDir" class="persona-dir">Memuat workspace...</div>
             <div id="personaFileList"></div>
           </div>
@@ -1683,6 +1708,7 @@ export function renderDashboardHtml(options: {
     let activeChatJid = '';
     let lastKnownTotalMessages = -1;
     let activeChatLastMsgKey = '';
+    let activePersonaScope = 'cs';
     let activePersonaFile = 'SOUL.md';
     let personaFilesCache = [];
     let dbActiveTable = 'chat_messages';
@@ -2585,6 +2611,7 @@ export function renderDashboardHtml(options: {
       document.getElementById('cfg_cs_path').value = c.chatStore.sqlitePath || '';
       document.getElementById('cfg_cs_jsonl').checked = !!c.chatStore.enableJsonlMirror;
       document.getElementById('cfg_web_workspaceDir').value = (c.webUi && c.webUi.workspaceDir) || '';
+      document.getElementById('cfg_web_adminWorkspaceDir').value = (c.webUi && c.webUi.adminWorkspaceDir) || '';
 
       document.getElementById('cfg_ar_enabled').checked = !!c.autoReply.enabled;
       document.getElementById('cfg_ar_useAgent').checked = !!c.autoReply.useOpenClawAgent;
@@ -2691,6 +2718,7 @@ export function renderDashboardHtml(options: {
         }),
         webUi: Object.assign(base.webUi || {}, {
           workspaceDir: document.getElementById('cfg_web_workspaceDir').value.trim(),
+          adminWorkspaceDir: document.getElementById('cfg_web_adminWorkspaceDir').value.trim(),
         }),
         autoReply: Object.assign(base.autoReply || {}, {
           enabled: document.getElementById('cfg_ar_enabled').checked,
@@ -2736,11 +2764,18 @@ export function renderDashboardHtml(options: {
     }
 
     /* Personality AI Editor */
+    function switchPersonaScope(scope) {
+      activePersonaScope = scope === 'admin' ? 'admin' : 'cs';
+      document.getElementById('personaScopeCs').classList.toggle('active', activePersonaScope === 'cs');
+      document.getElementById('personaScopeAdmin').classList.toggle('active', activePersonaScope === 'admin');
+      loadPersonalityFiles();
+    }
+
     async function loadPersonalityFiles() {
       try {
-        const res = await apiFetch('/api/workspace/files');
+        const res = await apiFetch('/api/workspace/files?scope=' + encodeURIComponent(activePersonaScope));
         personaFilesCache = res.files || [];
-        document.getElementById('personaWorkspaceDir').textContent = res.workspaceDir;
+        document.getElementById('personaWorkspaceDir').textContent = '[' + (res.agentId || activePersonaScope) + '] ' + res.workspaceDir;
         renderPersonalityList();
         await openPersonalityFile(activePersonaFile || 'SOUL.md');
       } catch (e) {
@@ -2766,8 +2801,8 @@ export function renderDashboardHtml(options: {
       renderPersonalityList();
       return withBtnLoading(btn, async () => {
         try {
-          const res = await apiFetch('/api/workspace/file?name=' + encodeURIComponent(name));
-          document.getElementById('personaActiveName').textContent = res.name;
+          const res = await apiFetch('/api/workspace/file?scope=' + encodeURIComponent(activePersonaScope) + '&name=' + encodeURIComponent(name));
+          document.getElementById('personaActiveName').textContent = res.name + ' (' + activePersonaScope + ')';
           document.getElementById('personaActiveDesc').textContent = res.description || '';
           document.getElementById('personaMetaInfo').textContent = res.exists && res.updatedAt
             ? 'Diubah ' + fmtTime(res.updatedAt)
@@ -2785,11 +2820,11 @@ export function renderDashboardHtml(options: {
         try {
           const res = await apiFetch('/api/workspace/file', {
             method: 'PUT',
-            body: JSON.stringify({ name: activePersonaFile, content }),
+            body: JSON.stringify({ scope: activePersonaScope, name: activePersonaFile, content }),
           });
           document.getElementById('personaMetaInfo').textContent = 'Tersimpan · ' + fmtTime(res.updatedAt);
           showToast(res.message || (activePersonaFile + ' tersimpan'));
-          const filesRes = await apiFetch('/api/workspace/files');
+          const filesRes = await apiFetch('/api/workspace/files?scope=' + encodeURIComponent(activePersonaScope));
           personaFilesCache = filesRes.files || [];
           renderPersonalityList();
         } catch (e) {

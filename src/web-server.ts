@@ -274,24 +274,22 @@ export class WebDashboardServer {
     return (live ?? this.webConfig.authToken ?? "").trim();
   }
 
-  private resolveWorkspaceDir(): string {
-    const configured = (
-      this.controller.getConfig()?.webUi?.workspaceDir ??
-      this.webConfig.workspaceDir ??
-      ""
-    ).trim();
+  private resolveWorkspaceDir(scope: "cs" | "admin" = "cs"): string {
+    const liveWeb = this.controller.getConfig()?.webUi;
+    const configured =
+      scope === "admin"
+        ? (liveWeb?.adminWorkspaceDir ?? this.webConfig.adminWorkspaceDir ?? "").trim()
+        : (liveWeb?.workspaceDir ?? this.webConfig.workspaceDir ?? "").trim();
     if (configured) {
       return path.resolve(configured);
     }
-    const defaultOpenClawWorkspace = path.join(
-      os.homedir(),
-      ".openclaw",
-      "workspace",
-    );
-    return defaultOpenClawWorkspace;
+    return path.join(os.homedir(), ".openclaw", "workspace");
   }
 
-  private resolvePersonalityFilePath(fileName: string): {
+  private resolvePersonalityFilePath(
+    fileName: string,
+    scope: "cs" | "admin" = "cs",
+  ): {
     workspaceDir: string;
     filePath: string;
     meta: PersonalityFileMeta;
@@ -303,7 +301,7 @@ export class WebDashboardServer {
     ) {
       return null;
     }
-    const workspaceDir = this.resolveWorkspaceDir();
+    const workspaceDir = this.resolveWorkspaceDir(scope);
     const filePath = path.resolve(workspaceDir, cleanName);
     if (!filePath.startsWith(workspaceDir + path.sep)) {
       return null;
@@ -637,9 +635,11 @@ export class WebDashboardServer {
       return;
     }
 
-    // OpenClaw Workspace Personality Files (strict allowlist only)
+    // OpenClaw Workspace Personality Files (strict allowlist only, supports scope=cs|admin)
     if (method === "GET" && pathname === "/api/workspace/files") {
-      const workspaceDir = this.resolveWorkspaceDir();
+      const scope: "cs" | "admin" =
+        url.searchParams.get("scope") === "admin" ? "admin" : "cs";
+      const workspaceDir = this.resolveWorkspaceDir(scope);
       const dirExists = fs.existsSync(workspaceDir);
       const files = ALLOWED_PERSONALITY_FILES.map((meta) => {
         const filePath = path.resolve(workspaceDir, meta.name);
@@ -665,8 +665,14 @@ export class WebDashboardServer {
           updatedAt,
         };
       });
+      const liveCfg = this.controller.getConfig();
       sendJson(res, 200, {
         ok: true,
+        scope,
+        agentId:
+          scope === "admin"
+            ? liveCfg?.openclawGateway?.adminAgentId || "main"
+            : liveCfg?.openclawGateway?.agentId || "cs",
         workspaceDir,
         dirExists,
         files,
@@ -675,8 +681,10 @@ export class WebDashboardServer {
     }
 
     if (method === "GET" && pathname === "/api/workspace/file") {
+      const scope: "cs" | "admin" =
+        url.searchParams.get("scope") === "admin" ? "admin" : "cs";
       const name = url.searchParams.get("name") ?? "";
-      const resolved = this.resolvePersonalityFilePath(name);
+      const resolved = this.resolvePersonalityFilePath(name, scope);
       if (!resolved) {
         sendJson(res, 400, {
           ok: false,
@@ -701,6 +709,7 @@ export class WebDashboardServer {
       }
       sendJson(res, 200, {
         ok: true,
+        scope,
         workspaceDir: resolved.workspaceDir,
         name: resolved.meta.name,
         description: resolved.meta.description,
@@ -713,9 +722,10 @@ export class WebDashboardServer {
 
     if (method === "PUT" && pathname === "/api/workspace/file") {
       const body = await readJsonBody(req);
+      const scope: "cs" | "admin" = body.scope === "admin" ? "admin" : "cs";
       const name = String(body.name ?? "");
       const content = String(body.content ?? "");
-      const resolved = this.resolvePersonalityFilePath(name);
+      const resolved = this.resolvePersonalityFilePath(name, scope);
       if (!resolved) {
         sendJson(res, 400, {
           ok: false,
@@ -741,11 +751,12 @@ export class WebDashboardServer {
 
       sendJson(res, 200, {
         ok: true,
+        scope,
         name: resolved.meta.name,
         workspaceDir: resolved.workspaceDir,
         sizeBytes: st.size,
         updatedAt: st.mtimeMs,
-        message: `${resolved.meta.name} berhasil disimpan.`,
+        message: `${resolved.meta.name} (${scope}) berhasil disimpan.`,
       });
       return;
     }

@@ -52,7 +52,8 @@
             "authToken": { "type": "string", "default": "" },
             "authFilePath": { "type": "string", "default": "./data/web-auth.json" },
             "configFilePath": { "type": "string", "default": "./config.local.json" },
-            "workspaceDir": { "type": "string", "default": "" }
+            "workspaceDir": { "type": "string", "default": "" },
+            "adminWorkspaceDir": { "type": "string", "default": "" }
           }
         },
         "openclawGateway": {

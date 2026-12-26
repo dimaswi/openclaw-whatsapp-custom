@@ -70,8 +70,10 @@ export interface WebUiConfig {
   authFilePath: string;
   /** Path file JSON untuk menyimpan perubahan konfigurasi dari Web UI */
   configFilePath: string;
-  /** Path folder workspace OpenClaw untuk mengedit file personality (SOUL.md, USER.md, dll.) */
+  /** Path folder workspace OpenClaw untuk agent CS/utama (SOUL.md, USER.md, dll.) */
   workspaceDir: string;
+  /** Path folder workspace OpenClaw khusus untuk agent Admin/main (default ~/.openclaw/workspace) */
+  adminWorkspaceDir: string;
 }
 
 export interface AntiSpamConfig {
