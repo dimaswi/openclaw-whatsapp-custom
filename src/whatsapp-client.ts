@@ -1040,6 +1040,17 @@ export class WhatsAppGuardClient {
           return;
         }
 
+        const adminPhoneSet = new Set(
+          (this.config.openclawGateway.adminPhones ?? [])
+            .map((p) => normalizePhone(p))
+            .filter(Boolean),
+        );
+        const isAdmin =
+          !isGroup &&
+          adminPhoneSet.size > 0 &&
+          (adminPhoneSet.has(senderPhone) ||
+            adminPhoneSet.has(normalizePhone(jid)));
+
         const ctx: InboundMessageContext = {
           accountId: this.accountId,
           jid,
@@ -1047,6 +1058,7 @@ export class WhatsAppGuardClient {
           pushName,
           text: combinedText,
           isGroup,
+          isAdmin,
           mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
           messageIds,
           timestamp: Date.now(),

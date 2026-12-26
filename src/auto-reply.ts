@@ -43,8 +43,8 @@ export class AutoReplyEngine {
       this.config.useOpenClawAgent && this.openClawDispatcher,
     );
 
-    // If AI agent is preferred over static rules, call OpenClaw AI first
-    if (canUseAgent && this.config.preferAgentOverRules) {
+    // Admin DM messages always go straight to the admin AI agent (skip CS FAQ rules)
+    if (canUseAgent && (ctx.isAdmin || this.config.preferAgentOverRules)) {
       const agentReply = normalizeAgentOutput(
         await this.openClawDispatcher!(ctx),
       );

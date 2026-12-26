@@ -38,6 +38,8 @@ export const DEFAULT_ACCOUNT_CONFIG: WhatsAppGuardAccountConfig = {
     url: "http://127.0.0.1:18789",
     token: "",
     agentId: "main",
+    adminPhones: [],
+    adminAgentId: "main",
     model: "openclaw",
     systemPrompt: "",
     historyMessages: 10,

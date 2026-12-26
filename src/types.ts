@@ -114,6 +114,10 @@ export interface OpenClawGatewayConfig {
   token: string;
   /** Target OpenClaw agent ID (dikirim via header x-openclaw-agent-id), default "main" */
   agentId: string;
+  /** Nomor WA / LID admin pribadi (khusus DM) yang diarahkan ke adminAgentId */
+  adminPhones: string[];
+  /** Target OpenClaw agent ID khusus untuk adminPhones (default "main") */
+  adminAgentId: string;
   /** Model string untuk OpenClaw, default "openclaw" */
   model: string;
   /** Opsional: system prompt tambahan (misal instruksi CS klinik) */
@@ -261,6 +265,8 @@ export interface InboundMessageContext {
   pushName: string;
   text: string;
   isGroup: boolean;
+  /** True jika pengirim DM termasuk dalam openclawGateway.adminPhones */
+  isAdmin?: boolean;
   mentionedJids?: string[];
   messageIds: string[];
   timestamp: number;

@@ -82,6 +82,8 @@ describe("OpenClawGatewayBridge", () => {
           url: "http://10.0.0.5:18789/",
           token: "secret-token-123",
           agentId: "cs-klinik",
+          adminPhones: [],
+          adminAgentId: "main",
           model: "openclaw",
           systemPrompt: "Jawab ramah dan singkat.",
           historyMessages: 10,
@@ -116,6 +118,8 @@ describe("OpenClawGatewayBridge", () => {
         url: "http://10.0.0.5:18789",
         token: "wrong",
         agentId: "main",
+        adminPhones: [],
+        adminAgentId: "main",
         model: "openclaw",
         systemPrompt: "",
         historyMessages: 0,
@@ -126,5 +130,60 @@ describe("OpenClawGatewayBridge", () => {
 
     const reply = await bridge.generateReply(sampleCtx);
     assert.equal(reply, null);
+  });
+
+  it("routes DM from adminPhones to adminAgentId with isolated session, while keeping patients and groups on cs agent", async () => {
+    const calls: Array<{ agentId: string; user: string }> = [];
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { user: string };
+      calls.push({ agentId: headers["x-openclaw-agent-id"] ?? "", user: body.user });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "OK" } }],
+          usage: { prompt_tokens: 500, completion_tokens: 10, total_tokens: 510 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const bridge = new OpenClawGatewayBridge(
+      {
+        enabled: true,
+        url: "http://127.0.0.1:18789",
+        token: "tok",
+        agentId: "cs",
+        adminPhones: ["9054428639370"],
+        adminAgentId: "main",
+        model: "openclaw",
+        systemPrompt: "",
+        historyMessages: 0,
+        timeoutMs: 5000,
+      },
+      { fetchFn: mockFetch },
+    );
+
+    // 1. Admin DM -> routes to main with :admin session and captures token usage
+    const adminRes = await bridge.generateReplyDetailed({
+      ...sampleCtx,
+      jid: "9054428639370@lid",
+      senderPhone: "9054428639370",
+      isGroup: false,
+    });
+    assert.equal(adminRes?.usage?.totalTokens, 510);
+    assert.deepEqual(calls[0], { agentId: "main", user: "9054428639370@lid:admin" });
+
+    // 2. Normal patient DM -> routes to cs
+    await bridge.generateReplyDetailed(sampleCtx);
+    assert.deepEqual(calls[1], { agentId: "cs", user: sampleCtx.jid });
+
+    // 3. Admin in group -> NEVER routes to admin agent (stays on cs)
+    await bridge.generateReplyDetailed({
+      ...sampleCtx,
+      jid: "12036300000@g.us",
+      senderPhone: "9054428639370",
+      isGroup: true,
+    });
+    assert.deepEqual(calls[2], { agentId: "cs", user: "12036300000@g.us" });
   });
 });

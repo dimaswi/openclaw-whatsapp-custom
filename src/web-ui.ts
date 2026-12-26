@@ -1604,8 +1604,15 @@ export function renderDashboardHtml(options: {
               <div class="set-row">
                 <div class="set-label">Agent ID &amp; Model</div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                  <input id="cfg_oc_agentId" type="text" />
-                  <input id="cfg_oc_model" type="text" />
+                  <input id="cfg_oc_agentId" type="text" placeholder="cs" />
+                  <input id="cfg_oc_model" type="text" placeholder="openclaw" />
+                </div>
+              </div>
+              <div class="set-row">
+                <div><div class="set-label">Admin Agent &amp; Nomor/LID Admin</div><div class="set-hint">Khusus DM dari nomor/LID ini masuk ke Admin Agent (mis. main); pasien lain tetap ke cs</div></div>
+                <div style="display:grid;grid-template-columns:120px 1fr;gap:8px">
+                  <input id="cfg_oc_adminAgentId" type="text" class="mono" placeholder="main" />
+                  <input id="cfg_oc_adminPhones" type="text" class="mono" placeholder="0812..., 9054428639370" />
                 </div>
               </div>
               <div class="set-row top">
@@ -2569,6 +2576,8 @@ export function renderDashboardHtml(options: {
       document.getElementById('cfg_oc_url').value = c.openclawGateway.url || '';
       document.getElementById('cfg_oc_token').value = c.openclawGateway.token || '';
       document.getElementById('cfg_oc_agentId').value = c.openclawGateway.agentId || 'main';
+      document.getElementById('cfg_oc_adminAgentId').value = c.openclawGateway.adminAgentId || 'main';
+      document.getElementById('cfg_oc_adminPhones').value = (c.openclawGateway.adminPhones || []).join(', ');
       document.getElementById('cfg_oc_model').value = c.openclawGateway.model || 'openclaw';
       document.getElementById('cfg_oc_prompt').value = c.openclawGateway.systemPrompt || '';
 
@@ -2670,6 +2679,8 @@ export function renderDashboardHtml(options: {
           url: document.getElementById('cfg_oc_url').value.trim(),
           token: document.getElementById('cfg_oc_token').value,
           agentId: document.getElementById('cfg_oc_agentId').value.trim() || 'main',
+          adminAgentId: document.getElementById('cfg_oc_adminAgentId').value.trim() || 'main',
+          adminPhones: splitCsv(document.getElementById('cfg_oc_adminPhones').value),
           model: document.getElementById('cfg_oc_model').value.trim() || 'openclaw',
           systemPrompt: document.getElementById('cfg_oc_prompt').value,
         }),

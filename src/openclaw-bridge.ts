@@ -36,6 +36,7 @@ export class OpenClawGatewayBridge {
   private readonly fetchFn: typeof fetch;
   private readonly blockedPhones: Set<string>;
   private readonly allowedPhones: Set<string>;
+  private readonly adminPhones: Set<string>;
 
   constructor(
     config: OpenClawGatewayConfig,
@@ -57,6 +58,19 @@ export class OpenClawGatewayBridge {
     this.allowedPhones = new Set(
       (options?.allowFrom ?? []).map((p) => normalizePhone(p)).filter(Boolean),
     );
+    this.adminPhones = new Set(
+      (config.adminPhones ?? []).map((p) => normalizePhone(p)).filter(Boolean),
+    );
+  }
+
+  isAdminContext(ctx: Pick<InboundMessageContext, "isGroup" | "senderPhone" | "jid">): boolean {
+    if (ctx.isGroup || this.adminPhones.size === 0) return false;
+    const normSender = normalizePhone(ctx.senderPhone || "");
+    const normJid = normalizePhone(ctx.jid || "");
+    return (
+      (normSender !== "" && this.adminPhones.has(normSender)) ||
+      (normJid !== "" && this.adminPhones.has(normJid))
+    );
   }
 
   async generateReplyDetailed(
@@ -71,14 +85,20 @@ export class OpenClawGatewayBridge {
 
     const messages = this.buildMessages(ctx);
 
+    const isAdmin = this.isAdminContext(ctx);
+    const targetAgentId = isAdmin
+      ? this.config.adminAgentId || "main"
+      : this.config.agentId;
+    const sessionUser = isAdmin ? `${ctx.jid}:admin` : ctx.jid;
+
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
     if (this.config.token) {
       headers["Authorization"] = `Bearer ${this.config.token}`;
     }
-    if (this.config.agentId) {
-      headers["x-openclaw-agent-id"] = this.config.agentId;
+    if (targetAgentId) {
+      headers["x-openclaw-agent-id"] = targetAgentId;
     }
 
     const controller = new AbortController();
@@ -90,7 +110,7 @@ export class OpenClawGatewayBridge {
         headers,
         body: JSON.stringify({
           model: this.config.model || "openclaw",
-          user: ctx.jid,
+          user: sessionUser,
           messages,
         }),
         signal: controller.signal,
