@@ -1,7 +1,7 @@
 {
   "id": "whatsapp-guard",
   "name": "WhatsApp Guard (Auto-Reply + Group Handler + Handover + Chat Store + Anti-Spam)",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Channel WhatsApp OpenClaw berbasis Baileys dengan auto-reply, handler grup berbasis @tag, handover petugas otomatis, penyimpanan riwayat chat SQLite/JSONL, dan proteksi anti-ban.",
   "channels": {
     "whatsapp-guard": {

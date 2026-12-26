@@ -21,9 +21,20 @@ interface ActiveSession {
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const MAX_USERNAME_LEN = 64;
+const MAX_PASSWORD_LEN = 256;
+const MAX_CONCURRENT_VERIFICATIONS = 2;
+const LOGIN_WINDOW_MS = 60_000;
+const MAX_LOGIN_ATTEMPTS_PER_SOURCE = 10;
+const MAX_GLOBAL_LOGIN_ATTEMPTS = 30;
 
-function hashPassword(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, 64).toString("hex");
+function hashPasswordAsync(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey.toString("hex"));
+    });
+  });
 }
 
 function timingSafeEqualHex(aHex: string, bHex: string): boolean {
@@ -38,6 +49,9 @@ export class WebAuthManager {
   private user: StoredAuthUser | null = null;
   private bootstrapCode: string | null = null;
   private readonly sessions = new Map<string, ActiveSession>();
+  private readonly attemptsBySource = new Map<string, number[]>();
+  private globalAttempts: number[] = [];
+  private activeVerifications = 0;
 
   constructor(filePath = "./data/web-auth.json") {
     this.filePath = filePath;
@@ -96,10 +110,10 @@ export class WebAuthManager {
     return this.user !== null;
   }
 
-  setupAccount(
+  async setupAccount(
     usernameInput: string,
     password: string,
-  ): { username: string; token: string } {
+  ): Promise<{ username: string; token: string }> {
     if (this.user) {
       throw new Error("Akun admin sudah terdaftar.");
     }
@@ -113,12 +127,12 @@ export class WebAuthManager {
         "Username hanya boleh huruf, angka, titik, garis bawah, atau tanda hubung.",
       );
     }
-    if (password.length < 6) {
-      throw new Error("Password minimal 6 karakter.");
+    if (password.length < 6 || password.length > MAX_PASSWORD_LEN) {
+      throw new Error("Password harus 6–256 karakter.");
     }
 
     const salt = crypto.randomBytes(16).toString("hex");
-    const passwordHash = hashPassword(password, salt);
+    const passwordHash = await hashPasswordAsync(password, salt);
     this.user = {
       username,
       salt,
@@ -132,21 +146,78 @@ export class WebAuthManager {
     return { username, token };
   }
 
-  login(
+  checkLoginThrottle(sourceKey: string): {
+    allowed: boolean;
+    retryAfterSec?: number;
+  } {
+    const now = Date.now();
+    this.globalAttempts = this.globalAttempts.filter(
+      (t) => now - t < LOGIN_WINDOW_MS,
+    );
+    if (this.globalAttempts.length >= MAX_GLOBAL_LOGIN_ATTEMPTS) {
+      return { allowed: false, retryAfterSec: 30 };
+    }
+
+    const prev = (this.attemptsBySource.get(sourceKey) ?? []).filter(
+      (t) => now - t < LOGIN_WINDOW_MS,
+    );
+    if (prev.length >= MAX_LOGIN_ATTEMPTS_PER_SOURCE) {
+      this.attemptsBySource.set(sourceKey, prev);
+      return { allowed: false, retryAfterSec: 30 };
+    }
+
+    if (this.activeVerifications >= MAX_CONCURRENT_VERIFICATIONS) {
+      return { allowed: false, retryAfterSec: 2 };
+    }
+
+    prev.push(now);
+    this.attemptsBySource.set(sourceKey, prev);
+    this.globalAttempts.push(now);
+    return { allowed: true };
+  }
+
+  async login(
     usernameInput: string,
     password: string,
-  ): { username: string; token: string } | null {
-    if (!this.user) return null;
+    sourceKey = "local",
+  ): Promise<
+    | { ok: true; username: string; token: string }
+    | { ok: false; rateLimited?: boolean; retryAfterSec?: number }
+  > {
+    if (!this.user) return { ok: false };
+    if (
+      usernameInput.length > MAX_USERNAME_LEN ||
+      password.length === 0 ||
+      password.length > MAX_PASSWORD_LEN
+    ) {
+      return { ok: false };
+    }
+
+    const throttle = this.checkLoginThrottle(sourceKey);
+    if (!throttle.allowed) {
+      return {
+        ok: false,
+        rateLimited: true,
+        retryAfterSec: throttle.retryAfterSec,
+      };
+    }
+
     const username = usernameInput.trim();
     if (username.toLowerCase() !== this.user.username.toLowerCase()) {
-      return null;
+      return { ok: false };
     }
-    const candidateHash = hashPassword(password, this.user.salt);
-    if (!timingSafeEqualHex(candidateHash, this.user.passwordHash)) {
-      return null;
+
+    this.activeVerifications += 1;
+    try {
+      const candidateHash = await hashPasswordAsync(password, this.user.salt);
+      if (!timingSafeEqualHex(candidateHash, this.user.passwordHash)) {
+        return { ok: false };
+      }
+      const token = this.createSession(this.user.username);
+      return { ok: true, username: this.user.username, token };
+    } finally {
+      this.activeVerifications = Math.max(0, this.activeVerifications - 1);
     }
-    const token = this.createSession(this.user.username);
-    return { username: this.user.username, token };
   }
 
   verifySession(token: string | null | undefined): { username: string } | null {

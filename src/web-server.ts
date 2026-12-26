@@ -316,7 +316,7 @@ export class WebDashboardServer {
       const username = String(body.username ?? "");
       const password = String(body.password ?? "");
       try {
-        const created = this.auth.setupAccount(username, password);
+        const created = await this.auth.setupAccount(username, password);
         sendJson(
           res,
           200,
@@ -343,8 +343,21 @@ export class WebDashboardServer {
       const body = await readJsonBody(req);
       const username = String(body.username ?? "");
       const password = String(body.password ?? "");
-      const result = this.auth.login(username, password);
-      if (!result) {
+      const sourceKey = req.socket.remoteAddress ?? "local";
+      const result = await this.auth.login(username, password, sourceKey);
+      if (!result.ok) {
+        if (result.rateLimited) {
+          sendJson(
+            res,
+            429,
+            {
+              ok: false,
+              error: `Terlalu banyak percobaan login. Coba lagi dalam ${result.retryAfterSec ?? 30} detik.`,
+            },
+            { "Retry-After": String(result.retryAfterSec ?? 30) },
+          );
+          return;
+        }
         sendJson(res, 401, {
           ok: false,
           error: "Username atau password salah.",
@@ -613,11 +626,18 @@ export class WebDashboardServer {
 
     if (method === "POST" && pathname === "/api/db/query") {
       const body = await readJsonBody(req);
-      const sql = String(body.sql ?? "");
-      const maxRows =
-        typeof body.maxRows === "number" ? body.maxRows : 200;
+      const preset = String(body.preset ?? "") as
+        | "recent_messages"
+        | "top_chats"
+        | "handover_triggers"
+        | "direction_summary";
+      const limit = typeof body.limit === "number" ? body.limit : 50;
       try {
-        const result = client.chatStore.runReadOnlyQuery(sql, maxRows);
+        const result = client.chatStore.runInspectionPreset(
+          preset,
+          client.accountId,
+          limit,
+        );
         sendJson(res, 200, { ok: true, ...result });
       } catch (err) {
         sendJson(res, 400, {

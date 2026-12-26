@@ -177,29 +177,29 @@ describe("WebDashboardServer", () => {
     assert.equal(msgsData.total, 1);
     assert.equal(msgsData.messages[0]?.senderName, "Budi");
 
-    // Read-only SELECT works
+    // Predefined safe inspection preset works
     const queryRes = await fetch(`${baseUrl}/api/db/query`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        sql: "SELECT sender_name, direction FROM chat_messages ORDER BY id ASC",
+        preset: "direction_summary",
       }),
     });
     assert.equal(queryRes.status, 200);
     const queryData = (await queryRes.json()) as {
       ok: boolean;
       columns: string[];
-      rows: Array<{ sender_name: string }>;
+      rows: Array<{ direction: string; jumlah: number }>;
     };
     assert.equal(queryData.ok, true);
-    assert.deepEqual(queryData.columns, ["sender_name", "direction"]);
+    assert.deepEqual(queryData.columns, ["direction", "jumlah"]);
     assert.equal(queryData.rows.length, 2);
 
-    // Mutating SQL is rejected
+    // Arbitrary / unknown preset is rejected
     const badQuery = await fetch(`${baseUrl}/api/db/query`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ sql: "DELETE FROM chat_messages" }),
+      body: JSON.stringify({ preset: "DELETE FROM chat_messages" }),
     });
     assert.equal(badQuery.status, 400);
 

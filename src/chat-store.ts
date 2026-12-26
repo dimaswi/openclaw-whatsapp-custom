@@ -641,45 +641,80 @@ export class ChatStore {
   }
 
   /**
-   * Executes a strictly read-only SQLite query (SELECT / PRAGMA / EXPLAIN)
-   * for inspection from the Web UI.
+   * Executes a strictly predefined, parameterized inspection preset scoped to
+   * the active account (no arbitrary SQL execution on the gateway thread).
    */
-  runReadOnlyQuery(
-    sql: string,
-    maxRows = 200,
+  runInspectionPreset(
+    preset:
+      | "recent_messages"
+      | "top_chats"
+      | "handover_triggers"
+      | "direction_summary",
+    accountId?: string,
+    limit = 50,
   ): { columns: string[]; rows: Record<string, unknown>[]; truncated: boolean } {
     if (!this.config.enabled || !this.db) {
       throw new Error("ChatStore SQLite is disabled or not initialized.");
     }
 
-    const trimmed = sql.trim().replace(/;+\s*$/, "");
-    if (!trimmed) {
-      throw new Error("SQL query tidak boleh kosong.");
-    }
-    if (trimmed.includes(";")) {
-      throw new Error("Hanya satu statement SQL yang diizinkan.");
-    }
-    if (!/^(SELECT|PRAGMA|EXPLAIN|WITH)\b/i.test(trimmed)) {
-      throw new Error(
-        "Hanya query read-only (SELECT / WITH / PRAGMA / EXPLAIN) yang diizinkan.",
-      );
-    }
-    if (
-      /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX)\b/i.test(
-        trimmed,
-      )
-    ) {
-      throw new Error("Perintah modifikasi database tidak diizinkan di viewer.");
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const effectiveAccountId = accountId ?? this.defaultAccountId ?? "default";
+    let rows: Array<Record<string, unknown>> = [];
+
+    switch (preset) {
+      case "recent_messages":
+        rows = this.db
+          .prepare(
+            `SELECT id, datetime(created_at/1000, 'unixepoch', 'localtime') AS waktu, chat_jid, direction, sender_name, substr(text, 1, 160) AS text
+             FROM chat_messages
+             WHERE account_id = ?
+             ORDER BY id DESC
+             LIMIT ?`,
+          )
+          .all(effectiveAccountId, safeLimit) as Array<Record<string, unknown>>;
+        break;
+      case "top_chats":
+        rows = this.db
+          .prepare(
+            `SELECT chat_jid, chat_type, COUNT(*) AS total_pesan, datetime(MAX(created_at)/1000, 'unixepoch', 'localtime') AS terakhir
+             FROM chat_messages
+             WHERE account_id = ?
+             GROUP BY chat_jid, chat_type
+             ORDER BY total_pesan DESC
+             LIMIT ?`,
+          )
+          .all(effectiveAccountId, safeLimit) as Array<Record<string, unknown>>;
+        break;
+      case "handover_triggers":
+        rows = this.db
+          .prepare(
+            `SELECT id, datetime(created_at/1000, 'unixepoch', 'localtime') AS waktu, chat_jid, sender_name, substr(text, 1, 160) AS text
+             FROM chat_messages
+             WHERE account_id = ? AND is_handover_trigger = 1
+             ORDER BY id DESC
+             LIMIT ?`,
+          )
+          .all(effectiveAccountId, safeLimit) as Array<Record<string, unknown>>;
+        break;
+      case "direction_summary":
+        rows = this.db
+          .prepare(
+            `SELECT direction, COUNT(*) AS jumlah
+             FROM chat_messages
+             WHERE account_id = ?
+             GROUP BY direction
+             ORDER BY jumlah DESC`,
+          )
+          .all(effectiveAccountId) as Array<Record<string, unknown>>;
+        break;
+      default:
+        throw new Error(
+          "Preset tidak dikenali. Gunakan: recent_messages, top_chats, handover_triggers, atau direction_summary.",
+        );
     }
 
-    const safeMax = Math.min(Math.max(maxRows, 1), 1000);
-    const rawRows = this.db
-      .prepare(trimmed)
-      .all() as Array<Record<string, unknown>>;
-    const truncated = rawRows.length > safeMax;
-    const rows = rawRows.slice(0, safeMax);
     const columns = rows.length > 0 ? Object.keys(rows[0]!) : [];
-    return { columns, rows, truncated };
+    return { columns, rows, truncated: false };
   }
 
   close(): void {

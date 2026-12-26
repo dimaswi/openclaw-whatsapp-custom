@@ -236,6 +236,8 @@ export class WhatsAppGuardClient {
   private connectedAt: number | null = null;
   private lastError: string | null = null;
   private logSeq = 0;
+  private activeGenerations = 0;
+  private readonly maxConcurrentGenerations = 4;
   private readonly recentLogs: ActivityLogEntry[] = [];
   private readonly maxRecentLogs = 200;
 
@@ -1015,7 +1017,28 @@ export class WhatsAppGuardClient {
         };
 
         try {
-          const reply = await this.autoReply.generateReply(ctx);
+          // Enforce outbound quota & bounded concurrency BEFORE invoking AI inference
+          const quotaCheck = this.antiSpam.canGenerateReply(jid);
+          if (!quotaCheck.allowed) {
+            this.logger.warn(
+              `Generasi balasan dilewati untuk ${jid} karena kuota outbound penuh (${quotaCheck.reason}).`,
+            );
+            return;
+          }
+          if (this.activeGenerations >= this.maxConcurrentGenerations) {
+            this.logger.warn(
+              `Generasi balasan dilewati untuk ${jid} karena batas konkurensi AI tercapai.`,
+            );
+            return;
+          }
+
+          this.activeGenerations += 1;
+          let reply: string | null = null;
+          try {
+            reply = await this.autoReply.generateReply(ctx);
+          } finally {
+            this.activeGenerations = Math.max(0, this.activeGenerations - 1);
+          }
           if (!reply) return;
 
           const quotedMessage =

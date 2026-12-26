@@ -7,7 +7,8 @@ export interface OutboundGuardResult {
     | "contact_hourly_limit"
     | "global_minute_limit"
     | "global_hour_limit"
-    | "duplicate_reply";
+    | "duplicate_reply"
+    | "flood_muted";
   retryAfterMs?: number;
 }
 
@@ -144,6 +145,23 @@ export class AntiSpamEngine {
       clearTimeout(existing.timer);
       this.debounceBuffers.delete(jid);
     }
+  }
+
+  /**
+   * Checks outbound quotas & flood-mute state BEFORE invoking AI reply generation,
+   * avoiding wasted inference when outbound sending is already rate-limited.
+   */
+  canGenerateReply(jid: string): OutboundGuardResult {
+    const now = this.nowFn();
+    const mutedUntil = this.floodMutedUntil.get(jid);
+    if (mutedUntil && now < mutedUntil) {
+      return {
+        allowed: false,
+        reason: "flood_muted",
+        retryAfterMs: mutedUntil - now,
+      };
+    }
+    return this.canSendOutbound(jid, `__precheck_${now}`);
   }
 
   /**

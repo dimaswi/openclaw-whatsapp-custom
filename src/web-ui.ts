@@ -1207,7 +1207,7 @@ export function renderDashboardHtml(options: {
           </select>
           <button onclick="resetDbFilters()">Reset</button>
           <span class="db-spacer"></span>
-          <button onclick="toggleSqlDrawer()">SQL Query</button>
+          <button onclick="toggleSqlDrawer()">Ringkasan</button>
           <button onclick="downloadExport('csv')">Export CSV</button>
           <button onclick="downloadExport('json')">Export JSON</button>
         </div>
@@ -1254,16 +1254,21 @@ export function renderDashboardHtml(options: {
 
         <div id="sqlDrawer" class="db-sql-drawer">
           <div class="db-sql-head">
-            <span class="pane-title">Read-Only SQLite Query</span>
-            <div style="display:flex;gap:6px">
-              <button class="solid" onclick="runSqlQuery(this)">Jalankan SELECT</button>
+            <span class="pane-title">Ringkasan &amp; Inspeksi Cepat</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <select id="sqlPresetSelect" style="width:210px">
+                <option value="top_chats">Chat Teraktif (Top Chats)</option>
+                <option value="direction_summary">Ringkasan Arah Pesan</option>
+                <option value="handover_triggers">Riwayat Trigger Handover</option>
+                <option value="recent_messages">25 Pesan Terbaru</option>
+              </select>
+              <button class="solid" onclick="runSqlQuery(this)">Tampilkan</button>
               <button class="ghost" onclick="toggleSqlDrawer()">Tutup</button>
             </div>
           </div>
           <div class="db-sql-body">
-            <textarea id="sqlQueryInput" rows="2" style="width:100%">SELECT id, datetime(created_at/1000, 'unixepoch', 'localtime') AS waktu, chat_jid, direction, sender_name, text FROM chat_messages ORDER BY id DESC LIMIT 25</textarea>
-            <div id="sqlQueryError" class="muted" style="color:var(--danger);margin-top:6px"></div>
-            <div id="sqlQueryResultWrap" style="margin-top:8px;display:none;overflow:auto;max-height:180px;border:1px solid var(--line);background:#fff">
+            <div id="sqlQueryError" class="muted" style="color:var(--danger);margin-bottom:6px"></div>
+            <div id="sqlQueryResultWrap" style="display:none;overflow:auto;max-height:200px;border:1px solid var(--line);background:#fff">
               <table class="grid">
                 <thead id="sqlResultHead"></thead>
                 <tbody id="sqlResultBody"></tbody>
@@ -2176,12 +2181,12 @@ export function renderDashboardHtml(options: {
 
     async function runSqlQuery(btn) {
       return withBtnLoading(btn, async () => {
-        const sql = document.getElementById('sqlQueryInput').value;
+        const preset = document.getElementById('sqlPresetSelect').value;
         const errEl = document.getElementById('sqlQueryError');
         const wrap = document.getElementById('sqlQueryResultWrap');
         errEl.textContent = '';
         try {
-          const res = await apiFetch('/api/db/query', { method: 'POST', body: JSON.stringify({ sql }) });
+          const res = await apiFetch('/api/db/query', { method: 'POST', body: JSON.stringify({ preset, limit: 25 }) });
           wrap.style.display = 'block';
           document.getElementById('sqlResultHead').innerHTML = '<tr>' + res.columns.map(c => '<th>' + escHtml(c) + '</th>').join('') + '</tr>';
           document.getElementById('sqlResultBody').innerHTML = res.rows.length
