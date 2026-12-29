@@ -258,6 +258,8 @@ export class WhatsAppGuardClient {
   private logSeq = 0;
   private activeGenerations = 0;
   private readonly maxConcurrentGenerations = 4;
+  private staffNotifChain: Promise<void> = Promise.resolve();
+  private lastStaffNotifAt = 0;
   private readonly recentLogs: ActivityLogEntry[] = [];
   private readonly maxRecentLogs = 200;
 
@@ -843,22 +845,45 @@ export class WhatsAppGuardClient {
     ].join("\n");
 
     const notified = new Set<string>();
+    const targets: string[] = [];
     for (const phone of notifyPhones) {
       const staffJid = toWhatsAppJid(phone);
       if (notified.has(staffJid) || staffJid === patientJid) continue;
       notified.add(staffJid);
-      const res = await this.sendStaffNotification(staffJid, notifText);
-      if (res.ok) {
-        this.logger.info(
-          `Notifikasi eskalasi terkirim ke petugas ${staffJid} untuk pasien ${patientJid}.`,
-        );
-      } else {
-        this.logger.warn(
-          `Gagal mengirim notifikasi eskalasi ke petugas ${staffJid}`,
-          { error: res.error },
-        );
-      }
+      targets.push(staffJid);
     }
+
+    if (targets.length === 0) return;
+
+    // Serialize staff notifications with natural random jitter (1.5s–3.5s)
+    // so multi-staff or concurrent patient escalations never burst simultaneously.
+    const runBatch = async (): Promise<void> => {
+      for (const staffJid of targets) {
+        if (this.lastStaffNotifAt > 0) {
+          const minGapMs = 1_500 + Math.floor(Math.random() * 2_000);
+          const elapsed = Date.now() - this.lastStaffNotifAt;
+          if (elapsed < minGapMs) {
+            await sleep(minGapMs - elapsed);
+          }
+        }
+        const res = await this.sendStaffNotification(staffJid, notifText);
+        this.lastStaffNotifAt = Date.now();
+        if (res.ok) {
+          this.logger.info(
+            `Notifikasi eskalasi terkirim ke petugas ${staffJid} untuk pasien ${patientJid}.`,
+          );
+        } else {
+          this.logger.warn(
+            `Gagal mengirim notifikasi eskalasi ke petugas ${staffJid}`,
+            { error: res.error },
+          );
+        }
+      }
+    };
+
+    const next = this.staffNotifChain.then(runBatch, runBatch);
+    this.staffNotifChain = next.catch(() => {});
+    await next;
   }
 
   private async connect(): Promise<void> {
