@@ -215,6 +215,24 @@ export function stripMentionTags(text: string, mentionedJids: string[]): string 
   return cleaned.replace(/\s+/g, " ").trim();
 }
 
+const ESCALATE_STAFF_MARKER_RE = /\[\[\s*ESCALATE_STAFF\s*\]\]/gi;
+
+export function extractEscalationMarker(rawText: string): {
+  text: string;
+  escalate: boolean;
+} {
+  const escalate = ESCALATE_STAFF_MARKER_RE.test(rawText);
+  ESCALATE_STAFF_MARKER_RE.lastIndex = 0;
+  if (!escalate) {
+    return { text: rawText, escalate: false };
+  }
+  const cleaned = rawText
+    .replace(ESCALATE_STAFF_MARKER_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+  return { text: cleaned, escalate: true };
+}
+
 export class WhatsAppGuardClient {
   readonly accountId: string;
   readonly config: WhatsAppGuardAccountConfig;
@@ -538,7 +556,12 @@ export class WhatsAppGuardClient {
       quotedMessage?: WAMessage;
       tokenUsage?: TokenUsage;
     },
-  ): Promise<{ ok: boolean; messageId?: string; skippedReason?: string }> {
+  ): Promise<{
+    ok: boolean;
+    messageId?: string;
+    sentMessage?: WAMessage;
+    skippedReason?: string;
+  }> {
     const jid = toWhatsAppJid(target);
     const trimmed = text.trim();
     if (!trimmed) {
@@ -560,6 +583,7 @@ export class WhatsAppGuardClient {
     }
 
     let sentMessageId: string | undefined;
+    let sentMessage: WAMessage | undefined;
     const sent = await this.antiSpam
       .enqueueOutbound(jid, trimmed, async () => {
         if (!this.sock || !this.isConnected) {
@@ -607,6 +631,7 @@ export class WhatsAppGuardClient {
             { text: trimmed },
             options?.quotedMessage ? { quoted: options.quotedMessage } : undefined,
           );
+          sentMessage = result ?? undefined;
           sentMessageId = result?.key?.id ?? undefined;
           this.handover.registerBotMessage(sentMessageId);
 
@@ -646,7 +671,194 @@ export class WhatsAppGuardClient {
       return { ok: false, skippedReason: "queue_guard_or_handover" };
     }
 
-    return { ok: true, messageId: sentMessageId };
+    return { ok: true, messageId: sentMessageId, sentMessage };
+  }
+
+  /**
+   * Marks a WhatsApp chat as Unread (green dot on staff phone / WhatsApp Web)
+   * using Baileys chatModify app-state patch.
+   */
+  async markChatUnread(
+    target: string,
+    latestSentMessage?: WAMessage,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const jid = toWhatsAppJid(target);
+    if (!this.sock || !this.isSocketOpen()) {
+      return { ok: false, error: "WhatsApp belum terhubung." };
+    }
+
+    const lastMessages: Array<{
+      key: WAMessage["key"];
+      messageTimestamp: number;
+    }> = [];
+
+    const pushMsg = (msg?: WAMessage): void => {
+      if (!msg?.key?.id) return;
+      if (lastMessages.some((m) => m.key.id === msg.key.id)) return;
+      const rawTs = msg.messageTimestamp;
+      const ts =
+        typeof rawTs === "number"
+          ? rawTs
+          : rawTs && typeof rawTs === "object" && "toNumber" in rawTs
+            ? Number((rawTs as { toNumber: () => number }).toNumber())
+            : Math.floor(Date.now() / 1000);
+      lastMessages.push({
+        key: {
+          ...msg.key,
+          remoteJid: msg.key.remoteJid || jid,
+        },
+        messageTimestamp: ts,
+      });
+    };
+
+    // Baileys expects newest message first
+    pushMsg(latestSentMessage);
+    pushMsg(this.lastInboundMessage.get(jid));
+
+    // Fallback to latest persisted message from SQLite if not in memory
+    if (lastMessages.length === 0) {
+      const recent = this.chatStore.getHistory({
+        accountId: this.accountId,
+        chatJid: jid,
+        limit: 1,
+      });
+      const latest = recent[0];
+      if (latest?.messageId) {
+        lastMessages.push({
+          key: {
+            remoteJid: jid,
+            id: latest.messageId,
+            fromMe: latest.direction !== "inbound",
+          },
+          messageTimestamp: Math.floor(latest.createdAt / 1000),
+        });
+      }
+    }
+
+    if (lastMessages.length === 0) {
+      return {
+        ok: false,
+        error: "Tidak ada ID pesan terakhir untuk menandai chat belum dibaca.",
+      };
+    }
+
+    try {
+      await this.sock.chatModify(
+        {
+          markRead: false,
+          lastMessages,
+        },
+        jid,
+      );
+      this.logger.info(`Chat ${jid} ditandai belum dibaca (unread) untuk petugas.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Gagal menandai chat ${jid} sebagai unread`, { error: msg });
+      return { ok: false, error: msg };
+    }
+  }
+
+  /**
+   * Sends a direct internal notification message to a staff phone without
+   * triggering handover on the staff chat or tripping customer rate limits.
+   */
+  private async sendStaffNotification(
+    target: string,
+    text: string,
+  ): Promise<{ ok: boolean; messageId?: string; error?: string }> {
+    const jid = toWhatsAppJid(target);
+    if (!this.sock || !this.isSocketOpen()) {
+      return { ok: false, error: "WhatsApp belum terhubung." };
+    }
+    const currentInFlight = this.inFlightBotSends.get(jid) ?? 0;
+    this.inFlightBotSends.set(jid, currentInFlight + 1);
+    try {
+      const result = await this.sock.sendMessage(jid, { text });
+      const messageId = result?.key?.id ?? undefined;
+      this.handover.registerBotMessage(messageId);
+      return { ok: true, messageId };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      setTimeout(() => {
+        const count = this.inFlightBotSends.get(jid) ?? 1;
+        if (count <= 1) this.inFlightBotSends.delete(jid);
+        else this.inFlightBotSends.set(jid, count - 1);
+      }, 3_000);
+    }
+  }
+
+  /**
+   * Escalates a patient chat to human staff:
+   * 1) Pauses auto-reply for the chat (handover)
+   * 2) Marks the patient chat as Unread (green dot on staff WhatsApp)
+   * 3) Sends a WhatsApp alert to all configured handover.notifyPhones
+   */
+  private async escalateChatToStaff(
+    patientJid: string,
+    info: {
+      contactName: string;
+      contactPhone: string;
+      lastMessageText: string;
+      sentMessage?: WAMessage;
+    },
+  ): Promise<void> {
+    this.handover.pauseChat(patientJid, {
+      reason: "ai_escalation",
+      lastStaffMessage: "Eskalasi otomatis AI ke petugas",
+    });
+
+    this.logger.info(
+      `Eskalasi ke petugas dipicu untuk ${patientJid} (${info.contactName || info.contactPhone}).`,
+    );
+
+    if (this.config.handover.markUnreadOnEscalate) {
+      // Brief pause so WhatsApp commits our outbound reply before applying markRead: false
+      await sleep(400);
+      await this.markChatUnread(patientJid, info.sentMessage);
+    }
+
+    const notifyPhones = (this.config.handover.notifyPhones ?? [])
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (notifyPhones.length === 0) return;
+
+    const preview =
+      info.lastMessageText.length > 220
+        ? `${info.lastMessageText.slice(0, 220)}...`
+        : info.lastMessageText;
+    const displayContact = info.contactPhone
+      ? `${info.contactName || "Pasien"} (${info.contactPhone})`
+      : `${info.contactName || "Pasien"} (${patientJid})`;
+
+    const notifText = [
+      "Pasien butuh bantuan petugas.",
+      `Pasien: ${displayContact}`,
+      `Pesan terakhir: "${preview}"`,
+      "Bot sudah dijeda otomatis untuk chat ini dan chat ditandai belum dibaca.",
+    ].join("\n");
+
+    const notified = new Set<string>();
+    for (const phone of notifyPhones) {
+      const staffJid = toWhatsAppJid(phone);
+      if (notified.has(staffJid) || staffJid === patientJid) continue;
+      notified.add(staffJid);
+      const res = await this.sendStaffNotification(staffJid, notifText);
+      if (res.ok) {
+        this.logger.info(
+          `Notifikasi eskalasi terkirim ke petugas ${staffJid} untuk pasien ${patientJid}.`,
+        );
+      } else {
+        this.logger.warn(
+          `Gagal mengirim notifikasi eskalasi ke petugas ${staffJid}`,
+          { error: res.error },
+        );
+      }
+    }
   }
 
   private async connect(): Promise<void> {
@@ -1094,12 +1306,24 @@ export class WhatsAppGuardClient {
             return;
           }
 
+          const extracted = isAdmin
+            ? { text: reply.text, escalate: false }
+            : extractEscalationMarker(reply.text);
+          const finalReplyText =
+            extracted.text ||
+            (extracted.escalate
+              ? "Siap, chat ini sudah saya teruskan ke petugas klinik ya, mohon ditunggu sebentar."
+              : "");
+          if (!finalReplyText) {
+            return;
+          }
+
           const quotedMessage =
             isGroup && this.config.group.quoteReply
               ? this.lastInboundMessage.get(jid)
               : undefined;
 
-          const sendResult = await this.sendGuardedText(jid, reply.text, {
+          const sendResult = await this.sendGuardedText(jid, finalReplyText, {
             quotedMessage,
             tokenUsage: reply.usage,
           });
@@ -1108,7 +1332,16 @@ export class WhatsAppGuardClient {
               messageId: sendResult.messageId,
               source: reply.source,
               tokens: reply.usage?.totalTokens,
+              escalated: extracted.escalate || undefined,
             });
+            if (extracted.escalate) {
+              await this.escalateChatToStaff(jid, {
+                contactName: pushName,
+                contactPhone: senderPhone,
+                lastMessageText: combinedText,
+                sentMessage: sendResult.sentMessage,
+              });
+            }
           } else {
             this.logger.info(`Auto-reply dibatalkan untuk ${jid}`, {
               reason: sendResult.skippedReason,

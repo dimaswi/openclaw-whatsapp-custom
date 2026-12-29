@@ -17,6 +17,10 @@ export interface HandoverConfig {
   botMessageTtlMs: number;
   /** Daftar nomor WA petugas tambahan (berguna untuk deteksi handover di grup) */
   staffPhones: string[];
+  /** Daftar nomor WA petugas yang dikirimi notifikasi saat AI melakukan eskalasi pasien */
+  notifyPhones: string[];
+  /** Tandai chat pasien sebagai belum dibaca (unread / titik hijau) saat eskalasi ke petugas */
+  markUnreadOnEscalate: boolean;
   /**
    * Jika true, saat pasien/pelanggan mengirim chat baru setelah jeda `minStaffSilenceMinutes`
    * sejak balasan terakhir petugas, bot otomatis menyala lagi (dan berhenti lagi jika petugas membalas).
@@ -201,7 +205,12 @@ export interface PausedChatEntry {
   resumeAt: number | null;
   /** Penanda eksplisit apakah pause bersifat permanen (independen dari reason) */
   permanent?: boolean;
-  reason: "staff_reply" | "staff_group_reply" | "staff_command" | "api";
+  reason:
+    | "staff_reply"
+    | "staff_group_reply"
+    | "staff_command"
+    | "ai_escalation"
+    | "api";
   lastStaffMessage?: string;
   staffPhone?: string;
 }

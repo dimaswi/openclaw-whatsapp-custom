@@ -616,6 +616,18 @@ export class WebDashboardServer {
       return;
     }
 
+    if (method === "POST" && pathname === "/api/chats/unread") {
+      const body = await readJsonBody(req);
+      const target = String(body.to ?? body.jid ?? "").trim();
+      if (!target) {
+        sendJson(res, 400, { ok: false, error: "Field 'to' wajib diisi." });
+        return;
+      }
+      const result = await client.markChatUnread(target);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
     // Test send message
     if (method === "POST" && pathname === "/api/send") {
       const body = await readJsonBody(req);

@@ -1289,6 +1289,7 @@ export function renderDashboardHtml(options: {
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
                     <div id="activeChatActions" style="display:none;gap:6px">
+                      <button onclick="markActiveChatUnread(this)" title="Tandai chat belum dibaca di WA petugas">Unread</button>
                       <button onclick="pauseActiveChat(false, this)">Pause 60m</button>
                       <button class="wa" onclick="resumeActiveChat(this)">Resume Bot</button>
                       <button onclick="downloadExport('csv', activeChatJid)">CSV</button>
@@ -1562,6 +1563,14 @@ export function renderDashboardHtml(options: {
               <div class="set-row">
                 <div><div class="set-label">Nomor WA Petugas</div><div class="set-hint">Untuk deteksi handover di grup</div></div>
                 <input id="cfg_ho_staffPhones" type="text" placeholder="0812..., 0856..." />
+              </div>
+              <div class="set-row">
+                <div><div class="set-label">Nomor Notifikasi Eskalasi</div><div class="set-hint">Dikirimi WA otomatis saat AI eskalasi pasien ke petugas</div></div>
+                <input id="cfg_ho_notifyPhones" type="text" placeholder="085232738966, ..." />
+              </div>
+              <div class="set-row">
+                <div><div class="set-label">Tandai Unread saat Eskalasi</div><div class="set-hint">Munculkan titik hijau belum dibaca di WA petugas</div></div>
+                <label class="toggle"><input type="checkbox" id="cfg_ho_markUnread" /> Aktif</label>
               </div>
 
               <div id="sec-antispam" class="sec-head">Anti-Spam &amp; Anti-Ban</div>
@@ -2099,6 +2108,16 @@ export function renderDashboardHtml(options: {
       });
     }
 
+    async function markActiveChatUnread(btn) {
+      if (!activeChatJid) return;
+      return withBtnLoading(btn, async () => {
+        try {
+          await apiFetch('/api/chats/unread', { method: 'POST', body: JSON.stringify({ to: activeChatJid }) });
+          showToast('Chat ditandai belum dibaca (unread) di WhatsApp');
+        } catch (e) { showToast(e.message, true); }
+      });
+    }
+
     async function pauseChat(permanent, btn) {
       const to = document.getElementById('pauseTarget').value.trim();
       if (!to) return showToast('Masukkan nomor/JID', true);
@@ -2588,6 +2607,8 @@ export function renderDashboardHtml(options: {
       document.getElementById('cfg_ho_silenceMin').value = c.handover.minStaffSilenceMinutes;
       document.getElementById('cfg_ho_prefix').value = c.handover.commandPrefix || '/bot';
       document.getElementById('cfg_ho_staffPhones').value = (c.handover.staffPhones || []).join(', ');
+      document.getElementById('cfg_ho_notifyPhones').value = (c.handover.notifyPhones || []).join(', ');
+      document.getElementById('cfg_ho_markUnread').checked = c.handover.markUnreadOnEscalate !== false;
 
       document.getElementById('cfg_as_typing').checked = !!c.antiSpam.simulateTyping;
       document.getElementById('cfg_as_read').checked = !!c.antiSpam.markAsRead;
@@ -2690,6 +2711,8 @@ export function renderDashboardHtml(options: {
           minStaffSilenceMinutes: Number(document.getElementById('cfg_ho_silenceMin').value) || 0,
           commandPrefix: document.getElementById('cfg_ho_prefix').value.trim() || '/bot',
           staffPhones: splitCsv(document.getElementById('cfg_ho_staffPhones').value),
+          notifyPhones: splitCsv(document.getElementById('cfg_ho_notifyPhones').value),
+          markUnreadOnEscalate: document.getElementById('cfg_ho_markUnread').checked,
         }),
         antiSpam: Object.assign(base.antiSpam || {}, {
           simulateTyping: document.getElementById('cfg_as_typing').checked,

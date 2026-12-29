@@ -52,6 +52,8 @@ export const DEFAULT_ACCOUNT_CONFIG: WhatsAppGuardAccountConfig = {
     commandPrefix: "/bot",
     botMessageTtlMs: 120_000,
     staffPhones: [],
+    notifyPhones: [],
+    markUnreadOnEscalate: true,
     resumeOnCustomerMessage: true,
     minStaffSilenceMinutes: 10,
   },
