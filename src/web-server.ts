@@ -647,6 +647,86 @@ export class WebDashboardServer {
       return;
     }
 
+    // Queued Blast / Notif Kontrol API (anti-ban jitter + daily quota + same-day dedupe)
+    if (method === "GET" && pathname === "/api/blast") {
+      sendJson(res, 200, {
+        ok: true,
+        quota: client.blastQueue.getQuotaStats(),
+        jobs: client.blastQueue.listJobs(),
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/blast") {
+      const body = await readJsonBody(req);
+      try {
+        const job = client.blastQueue.enqueue({
+          name: typeof body.name === "string" ? body.name : undefined,
+          template: typeof body.template === "string" ? body.template : undefined,
+          recipients: Array.isArray(body.recipients)
+            ? (body.recipients as Array<{
+                to: string;
+                text?: string;
+                vars?: Record<string, string | number | boolean | null | undefined>;
+              }>)
+            : [],
+          minDelayMs:
+            typeof body.minDelayMs === "number" ? body.minDelayMs : undefined,
+          maxDelayMs:
+            typeof body.maxDelayMs === "number" ? body.maxDelayMs : undefined,
+          pauseEvery:
+            typeof body.pauseEvery === "number" ? body.pauseEvery : undefined,
+          batchPauseMs:
+            typeof body.batchPauseMs === "number" ? body.batchPauseMs : undefined,
+          dedupeSameDay:
+            typeof body.dedupeSameDay === "boolean"
+              ? body.dedupeSameDay
+              : undefined,
+          skipIfPaused:
+            typeof body.skipIfPaused === "boolean"
+              ? body.skipIfPaused
+              : undefined,
+        });
+        const avgDelaySec = Math.round((job.minDelayMs + job.maxDelayMs) / 2000);
+        sendJson(res, 202, {
+          ok: true,
+          job,
+          quota: client.blastQueue.getQuotaStats(),
+          estimatedSeconds: job.pending > 1 ? (job.pending - 1) * avgDelaySec : 0,
+        });
+      } catch (err) {
+        sendJson(res, 400, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
+    const blastCancelMatch = pathname.match(/^\/api\/blast\/([a-zA-Z0-9_-]+)\/cancel$/);
+    if (method === "POST" && blastCancelMatch) {
+      const jobId = blastCancelMatch[1]!;
+      const result = client.blastQueue.cancelJob(jobId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    const blastDetailMatch = pathname.match(/^\/api\/blast\/([a-zA-Z0-9_-]+)$/);
+    if (method === "GET" && blastDetailMatch) {
+      const jobId = blastDetailMatch[1]!;
+      const job = client.blastQueue.getJob(jobId);
+      if (!job) {
+        sendJson(res, 404, { ok: false, error: "Job blast tidak ditemukan." });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        job,
+        quota: client.blastQueue.getQuotaStats(),
+      });
+      return;
+    }
+
     // OpenClaw Workspace Personality Files (strict allowlist only, supports scope=cs|admin)
     if (method === "GET" && pathname === "/api/workspace/files") {
       const scope: "cs" | "admin" =

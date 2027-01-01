@@ -26,15 +26,19 @@
     "enabled": true,
     "host": "127.0.0.1",
     "port": 3456,
-    "authToken": "",
+    "authToken": "wag_0c9cd7180a3de2a1903ab8cff453aa0a2d216465edf69b0b",
     "authFilePath": "./data/web-auth.json",
-    "configFilePath": "D:\\Openclaw\\openclaw-whatsapp-custom\\config.local.json"
+    "configFilePath": "D:\\Openclaw\\openclaw-whatsapp-custom\\config.local.json",
+    "workspaceDir": "",
+    "adminWorkspaceDir": ""
   },
   "openclawGateway": {
     "enabled": false,
     "url": "http://127.0.0.1:18789",
     "token": "",
     "agentId": "main",
+    "adminPhones": [],
+    "adminAgentId": "main",
     "model": "openclaw",
     "systemPrompt": "",
     "historyMessages": 10,
@@ -46,6 +50,8 @@
     "commandPrefix": "/bot",
     "botMessageTtlMs": 120000,
     "staffPhones": [],
+    "notifyPhones": [],
+    "markUnreadOnEscalate": true,
     "resumeOnCustomerMessage": true,
     "minStaffSilenceMinutes": 10
   },

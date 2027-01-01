@@ -13,6 +13,7 @@ import pino from "pino";
 import qrcode from "qrcode-terminal";
 import { AntiSpamEngine } from "./anti-spam.js";
 import { AutoReplyEngine } from "./auto-reply.js";
+import { BlastQueueManager } from "./blast-queue.js";
 import { ChatStore } from "./chat-store.js";
 import { normalizePhone, toWhatsAppJid } from "./config.js";
 import { HandoverManager } from "./handover.js";
@@ -240,6 +241,7 @@ export class WhatsAppGuardClient {
   readonly antiSpam: AntiSpamEngine;
   readonly autoReply: AutoReplyEngine;
   readonly chatStore: ChatStore;
+  readonly blastQueue: BlastQueueManager;
 
   private readonly logger: OpenClawLogger;
   private sock: WASocket | null = null;
@@ -330,6 +332,10 @@ export class WhatsAppGuardClient {
     }
 
     this.autoReply = new AutoReplyEngine(this.config.autoReply, dispatcher);
+    this.blastQueue = new BlastQueueManager(
+      (jid, text, opts) => this.sendBlastText(jid, text, opts),
+      this.logger,
+    );
   }
 
   private isSocketOpen(): boolean {
@@ -425,6 +431,7 @@ export class WhatsAppGuardClient {
   }
 
   async stop(): Promise<void> {
+    this.blastQueue.stopAll();
     await this.disconnect();
     this.antiSpam.dispose();
     this.chatStore.close();
@@ -758,6 +765,67 @@ export class WhatsAppGuardClient {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`Gagal menandai chat ${jid} sebagai unread`, { error: msg });
       return { ok: false, error: msg };
+    }
+  }
+
+  /**
+   * Sends a single queued blast / control reminder message with natural typing
+   * simulation, echo-safe bot registration, and ChatStore persistence.
+   */
+  private async sendBlastText(
+    jid: string,
+    text: string,
+    options: { skipIfPaused: boolean },
+  ): Promise<{ ok: boolean; messageId?: string; skippedReason?: string; error?: string }> {
+    if (!this.sock || !this.isSocketOpen()) {
+      return { ok: false, error: "WhatsApp belum terhubung." };
+    }
+    if (options.skipIfPaused && this.handover.isPaused(jid)) {
+      return { ok: false, skippedReason: "handover_paused" };
+    }
+
+    if (this.config.antiSpam.simulateTyping) {
+      try {
+        await this.sock.presenceSubscribe(jid);
+        await this.sock.sendPresenceUpdate("composing", jid);
+        await sleep(1_500 + Math.floor(Math.random() * 1_500));
+        await this.sock.sendPresenceUpdate("paused", jid);
+      } catch {
+        // Presence updates are best-effort
+      }
+    }
+
+    const currentInFlight = this.inFlightBotSends.get(jid) ?? 0;
+    this.inFlightBotSends.set(jid, currentInFlight + 1);
+
+    try {
+      const result = await this.sock.sendMessage(jid, { text });
+      const messageId = result?.key?.id ?? undefined;
+      this.handover.registerBotMessage(messageId);
+      this.chatStore.saveMessage({
+        accountId: this.accountId,
+        chatJid: jid,
+        chatType: jid.endsWith("@g.us") ? "group" : "dm",
+        senderJid: this.sock.user?.id ?? "bot",
+        senderPhone: this.botPhone || "bot",
+        senderName: "Bot (Notif)",
+        direction: "outbound_bot",
+        messageId,
+        text,
+        createdAt: Date.now(),
+      });
+      return { ok: true, messageId };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      setTimeout(() => {
+        const count = this.inFlightBotSends.get(jid) ?? 1;
+        if (count <= 1) this.inFlightBotSends.delete(jid);
+        else this.inFlightBotSends.set(jid, count - 1);
+      }, 3_000);
     }
   }
 

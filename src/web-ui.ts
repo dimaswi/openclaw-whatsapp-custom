@@ -49,13 +49,14 @@ export function renderDashboardHtml(options: {
     /* Full-bleed Workbench Shell */
     .app {
       display: grid;
-      grid-template-columns: 204px 1fr;
-      grid-template-rows: 48px 1fr;
+      grid-template-columns: 204px minmax(0, 1fr);
+      grid-template-rows: 48px minmax(0, 1fr);
       height: 100vh;
       width: 100vw;
+      overflow: hidden;
     }
     .app.rail-hidden {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .app.rail-hidden .rail {
       display: none;
@@ -287,12 +288,14 @@ export function renderDashboardHtml(options: {
     /* VIEW 1: LIVE OPS (Full-bleed 2-pane split) */
     .ops-split {
       display: grid;
-      grid-template-columns: 1fr 370px;
+      grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
       flex: 1;
       min-height: 0;
+      min-width: 0;
+      overflow: hidden;
     }
     .ops-split.side-hidden {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .ops-split.side-hidden .ops-main {
       border-right: 0;
@@ -304,12 +307,16 @@ export function renderDashboardHtml(options: {
       display: flex;
       flex-direction: column;
       min-height: 0;
+      min-width: 0;
+      overflow: hidden;
       border-right: 1px solid var(--line);
     }
     .ops-side {
       display: flex;
       flex-direction: column;
       min-height: 0;
+      min-width: 0;
+      overflow: hidden;
       background: var(--subtle);
     }
 
@@ -374,13 +381,15 @@ export function renderDashboardHtml(options: {
     .ops-inbox {
       flex: 1;
       min-height: 0;
+      min-width: 0;
       display: grid;
-      grid-template-columns: 270px 1fr;
+      grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
     }
     .thread-list {
       border-right: 1px solid var(--line);
       overflow-y: auto;
       min-height: 0;
+      min-width: 0;
     }
     .thread-search {
       height: 46px;
@@ -432,17 +441,19 @@ export function renderDashboardHtml(options: {
       display: flex;
       flex-direction: column;
       min-height: 0;
+      min-width: 0;
       background: #f5f3ee;
     }
     .thread-head {
-      height: 46px;
-      padding: 0 14px;
+      min-height: 46px;
+      padding: 6px 12px;
       background: var(--canvas);
       border-bottom: 1px solid var(--line);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 6px 10px;
       flex-shrink: 0;
     }
     .thread-msgs {
@@ -1220,6 +1231,18 @@ export function renderDashboardHtml(options: {
             SQLite Data
           </span>
         </button>
+        <button class="nav-item" data-view="blast" onclick="switchView('blast')">
+          <span class="nav-left">
+            <svg viewBox="0 0 24 24"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            Notif Kontrol
+          </span>
+        </button>
+        <button class="nav-item" data-view="docs" onclick="switchView('docs')">
+          <span class="nav-left">
+            <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            Dokumentasi API
+          </span>
+        </button>
         <button class="nav-item" data-view="personality" onclick="switchView('personality')">
           <span class="nav-left">
             <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
@@ -1456,6 +1479,151 @@ export function renderDashboardHtml(options: {
             <button id="dbFirstBtn" onclick="loadDbPage('reset')">Terbaru</button>
             <button id="dbPrevBtn" onclick="loadDbPage('prev')">Sebelumnya</button>
             <button id="dbNextBtn" onclick="loadDbPage('next')">Berikutnya</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: NOTIF KONTROL / BLAST MONITOR -->
+      <section id="view-blast" class="view">
+        <div class="db-toolbar">
+          <strong style="font-size:13px">Antrean Notif Kontrol (API Push)</strong>
+          <span id="blastQuotaInfo" class="muted mono" style="font-size:11.5px">Memuat kuota...</span>
+          <span class="db-spacer"></span>
+          <button class="wa" onclick="switchView('docs')">Dokumentasi API</button>
+          <button onclick="loadBlastJobs(this)">Refresh</button>
+        </div>
+
+        <div style="flex:1;min-height:0;display:grid;grid-template-columns:360px minmax(0,1fr)">
+          <div style="border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)">
+            <div class="pane-bar">
+              <span class="pane-title">Riwayat Job Blast</span>
+              <span id="blastJobCount" class="mono muted">0</span>
+            </div>
+            <div id="blastJobList" style="flex:1;min-height:0;overflow-y:auto">
+              <div class="muted" style="padding:18px;font-size:12px">Belum ada job notif kontrol. Kirim request POST /api/blast dari sistem Anda (klik Dokumentasi API untuk contoh Go, TS, Python, cURL).</div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;min-height:0;background:var(--bg)">
+            <div class="pane-bar">
+              <span id="blastDetailTitle" class="pane-title">Detail Penerima</span>
+              <div id="blastDetailActions" style="display:flex;gap:6px"></div>
+            </div>
+            <div style="flex:1;min-height:0;overflow:auto;background:var(--surface)">
+              <table class="grid" style="width:100%">
+                <thead>
+                  <tr>
+                    <th class="num" style="width:48px">#</th>
+                    <th style="width:155px">Nomor</th>
+                    <th style="width:96px">Status</th>
+                    <th>Pesan</th>
+                    <th style="width:165px">Catatan</th>
+                  </tr>
+                </thead>
+                <tbody id="blastRecipientsBody">
+                  <tr><td colspan="5" class="muted" style="padding:18px">Pilih job di sebelah kiri untuk melihat status per pasien.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: DOKUMENTASI INTEGRASI API -->
+      <section id="view-docs" class="view">
+        <div class="db-toolbar">
+          <strong style="font-size:13px">Dokumentasi Integrasi API</strong>
+          <span id="apiDocsBaseUrl" class="muted mono" style="font-size:11.5px"></span>
+          <span class="db-spacer"></span>
+          <button onclick="switchView('blast')">Buka Antrean Notif Kontrol</button>
+        </div>
+
+        <div style="flex:1;min-height:0;overflow-y:auto;padding:20px 24px 56px;background:var(--canvas)">
+          <div style="width:100%;max-width:100%;display:flex;flex-direction:column;gap:22px">
+            <div style="border:1px solid var(--line);border-radius:6px;padding:14px 16px;background:var(--subtle);display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <span class="pane-title">Autentikasi &amp; API Token</span>
+                <button onclick="switchView('config')">Buka Konfigurasi</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <input id="apiDocsTokenInput" type="password" readonly class="mono" placeholder="Belum diatur — klik Generate &amp; Simpan Token" style="flex:1;min-width:240px;background:var(--canvas)" />
+                <button id="apiDocsToggleTokenBtn" onclick="toggleApiDocsToken()">Tampilkan</button>
+                <button class="solid" onclick="copyApiDocsToken()">Copy Token</button>
+                <button class="wa" onclick="promptGenerateApiToken(this)">Generate &amp; Simpan Token</button>
+              </div>
+              <div style="font-size:12.5px;line-height:1.65;color:var(--ink-2)">
+                Setiap request dari sistem eksternal (<b>Go</b>, <b>TypeScript / Node.js</b>, <b>Python</b>, <b>cURL</b>, dll) wajib menyertakan header
+                <code class="mono" style="background:var(--canvas);padding:1px 6px;border-radius:4px;border:1px solid var(--line)">Authorization: Bearer &lt;TOKEN_API&gt;</code>
+                atau
+                <code class="mono" style="background:var(--canvas);padding:1px 6px;border-radius:4px;border:1px solid var(--line)">X-WA-Guard-Token: &lt;TOKEN_API&gt;</code>.
+              </div>
+              <div style="font-size:12px;line-height:1.65;color:var(--muted)">
+                Token di atas tersimpan di <code class="mono">webUi.authToken</code> (atau env <code class="mono">WA_GUARD_WEB_TOKEN</code> di VPS) dan harus <b>sama</b> dengan token yang dipakai di kode sistem backend Anda.
+                Token ini khusus untuk API <code class="mono">whatsapp-guard</code> (<code class="mono">/api/blast</code>, <code class="mono">/api/send</code>), berbeda dari <code class="mono">openclawGateway.token</code>.
+              </div>
+            </div>
+
+            <div>
+              <div class="pane-title" style="margin-bottom:8px">Daftar Endpoint</div>
+              <div style="border:1px solid var(--line);border-radius:6px;overflow-x:auto;background:var(--canvas)">
+                <table class="grid" style="width:100%">
+                  <thead>
+                    <tr>
+                      <th style="width:82px">Method</th>
+                      <th style="width:230px">Endpoint</th>
+                      <th>Fungsi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td class="mono"><b>POST</b></td><td class="mono">/api/blast</td><td>Antrekan batch notif kontrol (jeda acak 15-35d, dedupe harian, return <code class="mono">202 Accepted</code>)</td></tr>
+                    <tr><td class="mono"><b>GET</b></td><td class="mono">/api/blast</td><td>Cek sisa kuota harian &amp; daftar semua job blast</td></tr>
+                    <tr><td class="mono"><b>GET</b></td><td class="mono">/api/blast/:id</td><td>Cek status pengiriman detail per pasien dalam 1 job</td></tr>
+                    <tr><td class="mono"><b>POST</b></td><td class="mono">/api/blast/:id/cancel</td><td>Batalkan job blast yang sedang berjalan / antre</td></tr>
+                    <tr><td class="mono"><b>POST</b></td><td class="mono">/api/send</td><td>Kirim 1 pesan langsung lewat anti-spam guard (<code class="mono">{ to, text, bypassHandoverCheck }</code>)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <span class="pane-title">Contoh Integrasi</span>
+                  <div style="display:flex;gap:4px" id="apiDocsLangTabs">
+                    <button class="solid" data-lang="go" onclick="switchApiDocsLang('go')">Go</button>
+                    <button data-lang="ts" onclick="switchApiDocsLang('ts')">TypeScript</button>
+                    <button data-lang="py" onclick="switchApiDocsLang('py')">Python</button>
+                    <button data-lang="curl" onclick="switchApiDocsLang('curl')">cURL</button>
+                  </div>
+                </div>
+                <button onclick="copyApiDocsCode()">Copy Kode</button>
+              </div>
+              <pre id="apiDocsCode" class="mono" style="margin:0;padding:16px 18px;border:1px solid var(--line);border-radius:6px;background:var(--subtle);font-size:12px;line-height:1.55;overflow-x:auto;white-space:pre"></pre>
+            </div>
+
+            <div>
+              <div class="pane-title" style="margin-bottom:8px">Referensi Parameter POST /api/blast</div>
+              <div style="border:1px solid var(--line);border-radius:6px;overflow-x:auto;background:var(--canvas)">
+                <table class="grid" style="width:100%">
+                  <thead>
+                    <tr>
+                      <th style="width:170px">Field</th>
+                      <th style="width:120px">Default</th>
+                      <th>Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td class="mono">recipients</td><td class="mono">wajib</td><td>Array penerima: <code class="mono">{ to, vars }</code> (pakai template) atau <code class="mono">{ to, text }</code> langsung. Maks 300/job.</td></tr>
+                    <tr><td class="mono">template</td><td class="mono">""</td><td>Template pesan dengan placeholder variabel <code class="mono">{{nama}}</code>, <code class="mono">{{tanggal}}</code>, <code class="mono">{{dokter}}</code>, dll.</td></tr>
+                    <tr><td class="mono">name</td><td class="mono">Notif Kontrol ...</td><td>Nama label job yang tampil di monitor Web UI.</td></tr>
+                    <tr><td class="mono">minDelayMs / maxDelayMs</td><td class="mono">15000 / 35000</td><td>Rentang jeda acak antar pesan (ms). Batas bawah aman 5000 ms.</td></tr>
+                    <tr><td class="mono">pauseEvery / batchPauseMs</td><td class="mono">20 / 120000</td><td>Jeda istirahat ekstra (2 menit) setiap 20 pesan terkirim.</td></tr>
+                    <tr><td class="mono">dedupeSameDay</td><td class="mono">true</td><td>Lewati otomatis jika nomor yang sama sudah menerima notif blast hari ini.</td></tr>
+                    <tr><td class="mono">skipIfPaused</td><td class="mono">false</td><td>Jika <code class="mono">true</code>, lewati pasien yang sedang dalam status handover pause.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1996,6 +2164,8 @@ export function renderDashboardHtml(options: {
       document.querySelector('.nav-item[data-view="' + name + '"]').classList.add('active');
       if (name === 'ops') { refreshAll(); loadChatList(); }
       if (name === 'sqlite') { loadDbStats(); loadDbPage('reset'); }
+      if (name === 'blast') { loadBlastJobs(); }
+      if (name === 'docs') { renderApiDocsPage(); }
       if (name === 'personality') { loadPersonalityFiles(); }
       if (name === 'config') loadConfig();
     }
@@ -2088,6 +2258,9 @@ export function renderDashboardHtml(options: {
         }
       } catch (err) {
         if (err.message !== 'Unauthorized') console.error(err);
+      }
+      if (document.getElementById('view-blast')?.classList.contains('active')) {
+        void loadBlastJobs();
       }
     }
 
@@ -2792,6 +2965,332 @@ export function renderDashboardHtml(options: {
       document.getElementById('personaScopeCs').classList.toggle('active', activePersonaScope === 'cs');
       document.getElementById('personaScopeAdmin').classList.toggle('active', activePersonaScope === 'admin');
       loadPersonalityFiles();
+    }
+
+    let activeBlastJobId = null;
+
+    async function loadBlastJobs(btn) {
+      const run = async () => {
+        try {
+          const data = await apiFetch('/api/blast');
+          const q = data.quota || {};
+          document.getElementById('blastQuotaInfo').textContent =
+            'Hari ini (' + (q.day || '-') + '): ' + (q.todaySent || 0) + ' / ' + (q.dailyLimit || 150) +
+            ' terkirim · sisa ' + (q.remainingToday ?? 0) + ' · antrean ' + (q.queuedJobs || 0);
+
+          const jobs = data.jobs || [];
+          document.getElementById('blastJobCount').textContent = String(jobs.length);
+          const listEl = document.getElementById('blastJobList');
+          if (!jobs.length) {
+            listEl.innerHTML = '<div class="muted" style="padding:18px;font-size:12px">Belum ada job notif kontrol. Kirim request POST /api/blast dari sistem Anda (klik Dokumentasi API untuk contoh Go, TS, Python, cURL).</div>';
+            return;
+          }
+
+          listEl.innerHTML = jobs.map(j => {
+            const active = j.id === activeBlastJobId ? ' active' : '';
+            const badgeCls = j.status === 'completed' ? 'outbound_bot' : (j.status === 'running' || j.status === 'queued' ? 'outbound_staff' : 'inbound');
+            const pct = j.total > 0 ? Math.round(((j.sent + j.failed + j.skipped) / j.total) * 100) : 100;
+            return '<div class="thread-item' + active + '" onclick="openBlastJob(\\'' + escHtml(j.id) + '\\')">' +
+              '<div class="t-row"><span class="t-name">' + escHtml(j.name) + '</span><span class="tag ' + badgeCls + '">' + escHtml(j.status) + '</span></div>' +
+              '<div class="t-sub mono">' + escHtml(j.id) + ' · ' + escHtml(fmtTime(j.createdAt)) + '</div>' +
+              '<div class="t-prev">' + j.sent + ' terkirim · ' + j.pending + ' antre · ' + j.skipped + ' skip · ' + j.failed + ' gagal (' + pct + '%)</div>' +
+            '</div>';
+          }).join('');
+
+          if (!activeBlastJobId && jobs.length) {
+            void openBlastJob(jobs[0].id);
+          } else if (activeBlastJobId) {
+            void openBlastJob(activeBlastJobId);
+          }
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+      return btn ? withBtnLoading(btn, run) : run();
+    }
+
+    async function openBlastJob(jobId) {
+      activeBlastJobId = jobId;
+      try {
+        const data = await apiFetch('/api/blast/' + encodeURIComponent(jobId));
+        const j = data.job;
+        if (!j) return;
+        document.getElementById('blastDetailTitle').textContent = j.name + ' (' + j.status + ')';
+        const actEl = document.getElementById('blastDetailActions');
+        if (j.status === 'queued' || j.status === 'running') {
+          actEl.innerHTML = '<button class="danger" style="padding:3px 9px;font-size:11px" onclick="cancelBlastJob(\\'' + escHtml(j.id) + '\\', this)">Batalkan Job</button>';
+        } else {
+          actEl.innerHTML = '';
+        }
+        const rows = j.recipients || [];
+        const tbody = document.getElementById('blastRecipientsBody');
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="muted" style="padding:18px">Tidak ada penerima.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(r => {
+          const cls = r.status === 'sent' ? 'outbound_bot' : (r.status === 'pending' ? 'outbound_staff' : 'inbound');
+          return '<tr>' +
+            '<td class="mono muted">' + (r.index + 1) + '</td>' +
+            '<td class="mono">' + escHtml(r.to || r.jid) + '</td>' +
+            '<td><span class="tag ' + cls + '">' + escHtml(r.status) + '</span></td>' +
+            '<td style="max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escHtml(r.text) + '">' + escHtml(r.text) + '</td>' +
+            '<td class="mono muted">' + escHtml(r.error || (r.processedAt ? fmtTime(r.processedAt) : '-')) + '</td>' +
+          '</tr>';
+        }).join('');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function cancelBlastJob(jobId, btn) {
+      return withBtnLoading(btn, async () => {
+        try {
+          await apiFetch('/api/blast/' + encodeURIComponent(jobId) + '/cancel', { method: 'POST' });
+          showToast('Job blast dibatalkan');
+          await loadBlastJobs();
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      });
+    }
+
+    let activeApiDocsLang = 'go';
+    let apiDocsTokenValue = '';
+    let apiDocsTokenVisible = false;
+
+    function getApiDocsSnippet(lang) {
+      const base = window.location.origin || 'https://wa.domain-anda.com';
+      const tok = (apiDocsTokenVisible && apiDocsTokenValue) ? apiDocsTokenValue : 'TOKEN_API_ANDA';
+      if (lang === 'go') {
+        return [
+          'package main',
+          '',
+          'import (',
+          '  "bytes"',
+          '  "encoding/json"',
+          '  "fmt"',
+          '  "io"',
+          '  "net/http"',
+          '  "time"',
+          ')',
+          '',
+          'type BlastRecipient struct {',
+          '  To   string            \\x60json:"to"\\x60',
+          '  Vars map[string]string \\x60json:"vars,omitempty"\\x60',
+          '}',
+          '',
+          'type BlastRequest struct {',
+          '  Name          string           \\x60json:"name"\\x60',
+          '  Template      string           \\x60json:"template"\\x60',
+          '  MinDelayMs    int              \\x60json:"minDelayMs"\\x60',
+          '  MaxDelayMs    int              \\x60json:"maxDelayMs"\\x60',
+          '  DedupeSameDay bool             \\x60json:"dedupeSameDay"\\x60',
+          '  Recipients    []BlastRecipient \\x60json:"recipients"\\x60',
+          '}',
+          '',
+          'func main() {',
+          '  payload := BlastRequest{',
+          '    Name:          "Notif Kontrol Besok",',
+          '    Template:      "Halo {{nama}}, mengingatkan jadwal kontrol mata Anda besok {{tanggal}} di Klinik Mata dr. Haryo Bojonegoro ya.",',
+          '    MinDelayMs:    15000,',
+          '    MaxDelayMs:    35000,',
+          '    DedupeSameDay: true,',
+          '    Recipients: []BlastRecipient{',
+          '      {To: "081234567890", Vars: map[string]string{"nama": "Pak Budi", "tanggal": "31 Des 2026"}},',
+          '      {To: "085612345678", Vars: map[string]string{"nama": "Bu Siti", "tanggal": "31 Des 2026"}},',
+          '    },',
+          '  }',
+          '  body, _ := json.Marshal(payload)',
+          '  req, _ := http.NewRequest("POST", "' + base + '/api/blast", bytes.NewReader(body))',
+          '  req.Header.Set("Authorization", "Bearer ' + tok + '")',
+          '  req.Header.Set("Content-Type", "application/json")',
+          '',
+          '  client := &http.Client{Timeout: 15 * time.Second}',
+          '  resp, err := client.Do(req)',
+          '  if err != nil { panic(err) }',
+          '  defer resp.Body.Close()',
+          '  raw, _ := io.ReadAll(resp.Body)',
+          '  fmt.Println(resp.StatusCode, string(raw))',
+          '}',
+        ].join('\\n');
+      }
+      if (lang === 'ts') {
+        return [
+          'const res = await fetch("' + base + '/api/blast", {',
+          '  method: "POST",',
+          '  headers: {',
+          '    "Authorization": "Bearer ' + tok + '",',
+          '    "Content-Type": "application/json",',
+          '  },',
+          '  body: JSON.stringify({',
+          '    name: "Notif Kontrol Besok",',
+          '    template: "Halo {{nama}}, mengingatkan jadwal kontrol mata Anda besok {{tanggal}} di Klinik Mata dr. Haryo Bojonegoro ya.",',
+          '    minDelayMs: 15000,',
+          '    maxDelayMs: 35000,',
+          '    dedupeSameDay: true,',
+          '    recipients: [',
+          '      { to: "081234567890", vars: { nama: "Pak Budi", tanggal: "31 Des 2026" } },',
+          '      { to: "085612345678", vars: { nama: "Bu Siti", tanggal: "31 Des 2026" } },',
+          '    ],',
+          '  }),',
+          '});',
+          '',
+          'const data = await res.json();',
+          'console.log(res.status, data); // 202 Accepted + job.id',
+        ].join('\\n');
+      }
+      if (lang === 'py') {
+        return [
+          'import requests',
+          '',
+          'resp = requests.post(',
+          '    "' + base + '/api/blast",',
+          '    headers={"Authorization": "Bearer ' + tok + '"},',
+          '    json={',
+          '        "name": "Notif Kontrol Besok",',
+          '        "template": "Halo {{nama}}, mengingatkan jadwal kontrol mata Anda besok {{tanggal}} di Klinik Mata dr. Haryo Bojonegoro ya.",',
+          '        "minDelayMs": 15000,',
+          '        "maxDelayMs": 35000,',
+          '        "dedupeSameDay": True,',
+          '        "recipients": [',
+          '            {"to": "081234567890", "vars": {"nama": "Pak Budi", "tanggal": "31 Des 2026"}},',
+          '            {"to": "085612345678", "vars": {"nama": "Bu Siti", "tanggal": "31 Des 2026"}},',
+          '        ],',
+          '    },',
+          '    timeout=15,',
+          ')',
+          'print(resp.status_code, resp.json())',
+        ].join('\\n');
+      }
+      return [
+        'curl -X POST "' + base + '/api/blast" \\\\',
+        '  -H "Authorization: Bearer ' + tok + '" \\\\',
+        '  -H "Content-Type: application/json" \\\\',
+        '  -d \\'{',
+        '    "name": "Notif Kontrol Besok",',
+        '    "template": "Halo {{nama}}, mengingatkan jadwal kontrol mata Anda besok {{tanggal}} di Klinik Mata dr. Haryo Bojonegoro ya.",',
+        '    "minDelayMs": 15000,',
+        '    "maxDelayMs": 35000,',
+        '    "dedupeSameDay": true,',
+        '    "recipients": [',
+        '      { "to": "081234567890", "vars": { "nama": "Pak Budi", "tanggal": "31 Des 2026" } },',
+        '      { "to": "085612345678", "vars": { "nama": "Bu Siti", "tanggal": "31 Des 2026" } }',
+        '    ]',
+        '  }\\'',
+      ].join('\\n');
+    }
+
+    async function renderApiDocsPage() {
+      const base = window.location.origin || 'https://wa.domain-anda.com';
+      const el = document.getElementById('apiDocsBaseUrl');
+      if (el) el.textContent = 'Base URL: ' + base;
+      try {
+        const res = await apiFetch('/api/config');
+        loadedConfig = res.config || loadedConfig;
+        apiDocsTokenValue = (loadedConfig && loadedConfig.webUi && loadedConfig.webUi.authToken) ? loadedConfig.webUi.authToken : '';
+      } catch {
+        // Keep cached token if fetch fails
+      }
+      const inp = document.getElementById('apiDocsTokenInput');
+      if (inp) {
+        inp.value = apiDocsTokenValue;
+        inp.type = apiDocsTokenVisible ? 'text' : 'password';
+      }
+      const toggleBtn = document.getElementById('apiDocsToggleTokenBtn');
+      if (toggleBtn) toggleBtn.textContent = apiDocsTokenVisible ? 'Sembunyikan' : 'Tampilkan';
+      switchApiDocsLang(activeApiDocsLang);
+    }
+
+    function toggleApiDocsToken() {
+      apiDocsTokenVisible = !apiDocsTokenVisible;
+      const inp = document.getElementById('apiDocsTokenInput');
+      if (inp) inp.type = apiDocsTokenVisible ? 'text' : 'password';
+      const btn = document.getElementById('apiDocsToggleTokenBtn');
+      if (btn) btn.textContent = apiDocsTokenVisible ? 'Sembunyikan' : 'Tampilkan';
+      switchApiDocsLang(activeApiDocsLang);
+    }
+
+    function copyApiDocsToken() {
+      if (!apiDocsTokenValue) {
+        return showToast('Token belum diatur — klik Generate & Simpan Token dulu', true);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(apiDocsTokenValue).then(() => showToast('API Token disalin ke clipboard'));
+      } else {
+        const inp = document.getElementById('apiDocsTokenInput');
+        if (inp) {
+          const prev = inp.type;
+          inp.type = 'text';
+          inp.select();
+          document.execCommand('copy');
+          inp.type = prev;
+          showToast('API Token disalin ke clipboard');
+        }
+      }
+    }
+
+    function generateRandomHexToken() {
+      const bytes = new Uint8Array(24);
+      window.crypto.getRandomValues(bytes);
+      return 'wag_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function doGenerateAndSaveApiToken(btn) {
+      return withBtnLoading(btn, async () => {
+        try {
+          const cfgRes = await apiFetch('/api/config');
+          const cfg = JSON.parse(JSON.stringify(cfgRes.config || {}));
+          const newToken = generateRandomHexToken();
+          cfg.webUi = Object.assign(cfg.webUi || {}, { authToken: newToken });
+          const saveRes = await apiFetch('/api/config', {
+            method: 'PUT',
+            body: JSON.stringify(cfg),
+          });
+          loadedConfig = saveRes.config || cfg;
+          apiDocsTokenValue = newToken;
+          apiDocsTokenVisible = true;
+          const inp = document.getElementById('apiDocsTokenInput');
+          if (inp) { inp.value = newToken; inp.type = 'text'; }
+          const tBtn = document.getElementById('apiDocsToggleTokenBtn');
+          if (tBtn) tBtn.textContent = 'Sembunyikan';
+          switchApiDocsLang(activeApiDocsLang);
+          showToast('API Token baru berhasil dibuat & disimpan');
+        } catch (e) {
+          showToast('Gagal menyimpan token: ' + e.message, true);
+        }
+      });
+    }
+
+    function promptGenerateApiToken(btn) {
+      if (apiDocsTokenValue) {
+        openConfirmModal({
+          title: 'Ganti API Token?',
+          body: 'Token lama akan langsung diganti dengan token baru. Sistem eksternal yang masih memakai token lama perlu diperbarui.',
+          confirmText: 'Generate Token Baru',
+          danger: true,
+          onConfirm: () => doGenerateAndSaveApiToken(btn),
+        });
+      } else {
+        void doGenerateAndSaveApiToken(btn);
+      }
+    }
+
+    function switchApiDocsLang(lang) {
+      activeApiDocsLang = lang;
+      document.querySelectorAll('#apiDocsLangTabs button').forEach(b => {
+        b.classList.toggle('solid', b.dataset.lang === lang);
+      });
+      document.getElementById('apiDocsCode').textContent = getApiDocsSnippet(lang);
+    }
+
+    function copyApiDocsCode() {
+      const code = document.getElementById('apiDocsCode').textContent || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(() => showToast('Contoh kode ' + activeApiDocsLang.toUpperCase() + ' disalin'));
+      } else {
+        showToast('Salin manual dari kotak kode', true);
+      }
     }
 
     async function loadPersonalityFiles() {
